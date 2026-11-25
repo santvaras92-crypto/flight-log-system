@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { anchorNoonUTC } from "@/lib/date-utils";
 import { detalleEsRevision, autoRegisterFilterChanges } from "@/lib/auto-filter-events";
+import { autoRegisterDirectiveCompliance } from "@/lib/auto-directive-compliance";
 
 export async function POST(req: NextRequest) {
   try {
@@ -141,6 +142,11 @@ export async function POST(req: NextRequest) {
           });
           if (registered.length > 0) {
             console.log(`[flights/update] Revisión detectada en vuelo #${id} — cambio automático registrado: ${registered.join(', ')}`);
+          }
+          // La revisión de 100 h equivale a la anual: actualiza las directivas que cubre.
+          const dirs = await autoRegisterDirectiveCompliance(id);
+          if (dirs.updated.length > 0) {
+            console.log(`[flights/update] Revisión 100 hrs en vuelo #${id} — directivas actualizadas: ${dirs.updated.join('; ')}`);
           }
         }
       }

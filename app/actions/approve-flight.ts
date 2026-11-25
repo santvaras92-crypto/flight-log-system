@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from '@/lib/auth-guard';
 import { Prisma } from "@prisma/client";
 import { detalleEsRevision, autoRegisterFilterChanges } from "@/lib/auto-filter-events";
+import { autoRegisterDirectiveCompliance } from "@/lib/auto-directive-compliance";
+import { revalidatePath } from "next/cache";
 
 /**
  * Aprueba un FlightSubmission pendiente y actualiza el vuelo existente.
@@ -115,6 +117,12 @@ export async function approveFlightSubmission(
         });
         if (registered.length > 0) {
           console.log(`[approve-flight] Revisión detectada en vuelo #${result.flightId} — cambio automático registrado: ${registered.join(', ')}`);
+        }
+        // La revisión de 100 h equivale a la anual: actualiza las directivas que cubre.
+        const dirs = await autoRegisterDirectiveCompliance(result.flightId);
+        if (dirs.updated.length > 0) {
+          console.log(`[approve-flight] Revisión 100 hrs en vuelo #${result.flightId} — directivas actualizadas: ${dirs.updated.join('; ')}`);
+          revalidatePath('/admin/dashboard');
         }
       }
     }

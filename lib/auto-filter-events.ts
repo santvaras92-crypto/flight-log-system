@@ -14,10 +14,10 @@ import { prisma } from '@/lib/prisma';
  * no duplica (permite editar el mismo vuelo varias veces sin efectos).
  */
 
-const REVISION_PATTERNS = [
-  /CAMBIO\s+(DE\s+)?ACEITE/i,                       // "CAMBIO DE ACEITE", "Cambio Aceite"
-  /(REVISION|REVISIÓN|REV|MANTTO)\.?\s+100\s+(HRS|HORAS)/i, // "REVISION 100 HRS", "REV 100 HRS", "Mantto 100 Hrs"
-];
+const OIL_CHANGE_PATTERN = /CAMBIO\s+(DE\s+)?ACEITE/i; // "CAMBIO DE ACEITE", "Cambio Aceite"
+const REVISION_100_PATTERN = /(REVISION|REVISIÓN|REV|MANTTO)\.?\s+100\s+(HRS|HORAS)/i; // "REVISION 100 HRS", "REV 100 HRS", "Mantto 100 Hrs"
+
+const REVISION_PATTERNS = [OIL_CHANGE_PATTERN, REVISION_100_PATTERN];
 
 const FILTER_DESCRIPTIONS = ['Filtro aire motor', 'Filtro aceite motor'];
 
@@ -26,6 +26,12 @@ const AUTO_TAG = 'AUTO: generado por revisión';
 export function detalleEsRevision(detalle: string | null | undefined): boolean {
   if (!detalle) return false;
   return REVISION_PATTERNS.some((re) => re.test(detalle));
+}
+
+/** Solo la revisión de 100 horas (no el cambio de aceite). */
+export function detalleEsRevision100(detalle: string | null | undefined): boolean {
+  if (!detalle) return false;
+  return REVISION_100_PATTERN.test(detalle);
 }
 
 interface AutoFilterInput {
