@@ -218,15 +218,25 @@ export async function POST(req: NextRequest) {
       lastSaldo = Number(existingMovements[0].saldo) || 0;
     }
 
-    // Build dedup keys from existing DB data
-    const existingKeys = new Set<string>();
+    // Build dedup counts from existing DB data.
+    // Se cuenta cuántas veces existe cada (fecha, tipo, monto): dos movimientos
+    // legítimos con el mismo monto el mismo día (p. ej. dos traspasos de $156.380)
+    // NO son duplicados; solo se omiten tantas ocurrencias como ya existan en la BD.
+    const existingCounts = new Map<string, number>();
     for (const m of existingMovements) {
       const dateKey = m.fecha.toISOString().slice(0, 10);
       const egreso = Number(m.egreso) || 0;
       const ingreso = Number(m.ingreso) || 0;
-      if (egreso > 0) existingKeys.add(`${dateKey}_E_${egreso}`);
-      if (ingreso > 0) existingKeys.add(`${dateKey}_I_${ingreso}`);
+      if (egreso > 0) {
+        const k = `${dateKey}_E_${egreso}`;
+        existingCounts.set(k, (existingCounts.get(k) || 0) + 1);
+      }
+      if (ingreso > 0) {
+        const k = `${dateKey}_I_${ingreso}`;
+        existingCounts.set(k, (existingCounts.get(k) || 0) + 1);
+      }
     }
+    const seenInUpload = new Map<string, number>();
 
     // Filter cartola entries to only new ones
     const newEntries: typeof cartolaEntries = [];
@@ -238,14 +248,16 @@ export async function POST(req: NextRequest) {
         ? `${dateKey}_E_${entry.egreso}`
         : `${dateKey}_I_${entry.ingreso}`;
 
-      if (existingKeys.has(key)) {
+      // n-ésima ocurrencia de esta clave dentro del archivo subido
+      const occurrence = (seenInUpload.get(key) || 0) + 1;
+      seenInUpload.set(key, occurrence);
+
+      if (occurrence <= (existingCounts.get(key) || 0)) {
         skipped.push(`${dateKey} ${entry.rawDesc} (${entry.egreso ? `-$${entry.egreso}` : `+$${entry.ingreso}`})`);
         continue;
       }
 
       newEntries.push(entry);
-      // Add to set so we don't double-add within the same upload
-      existingKeys.add(key);
     }
 
     if (newEntries.length === 0) {
