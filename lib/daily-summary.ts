@@ -27,7 +27,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  */
 const IGNORED_HISTORICAL_DEBTS: Record<string, number> = {
   AC: -837215,
-  FPRO: -319028,
+  FPRO: -125000, // -319.028 + 194.028 de combustible nov-2021 reasignado desde FP (13-dic-2026)
   RA: -231454,
   'JT / SV': -191500,
   ACPDV: -142386,
