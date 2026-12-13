@@ -1,0 +1,23 @@
+name: Daily Summary (email)
+
+on:
+  schedule:
+    # Todos los días 09:50 UTC = 06:50 CLT en verano (UTC-3) / 05:50 en invierno (UTC-4).
+    # Sale antes del brief diario de las 07:40 aunque GitHub retrase el cron.
+    - cron: '50 9 * * *'
+  workflow_dispatch: {}  # permite dispararlo a mano desde la pestaña Actions
+
+jobs:
+  send-summary:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call daily-summary endpoint
+        run: |
+          HTTP_CODE=$(curl -s -o response.json -w "%{http_code}" -X POST \
+            "https://flight-log-system-production.up.railway.app/api/cron/daily-summary" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            -H "Content-Type: application/json" \
+            --max-time 120)
+          echo "HTTP $HTTP_CODE"
+          cat response.json
+          [ "$HTTP_CODE" = "200" ] || exit 1

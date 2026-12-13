@@ -246,3 +246,20 @@ En cualquier momento puedes generar un backup manual:
 
 **Última actualización:** Enero 2026  
 **Versión del sistema:** 1.0.3+
+
+---
+
+## Resumen diario por correo (`/api/cron/daily-summary`)
+
+Correo diario de solo lectura a `DAILY_SUMMARY_EMAIL` (si no existe, `BACKUP_EMAIL` o el destinatario por defecto del backup) con asunto
+`FlightLog – Resumen diario dd-mmm-aaaa`: pendientes de `/admin/validacion`, contadores TACH/Hobbs, proyección
+de aceite y 100 h, compliance AD/DA vencido o próximo, últimos vuelos y saldos de pilotos (mismo cálculo que
+Pilot Accounts). Lógica en `lib/daily-summary.ts`.
+
+- **Disparo:** `.github/workflows/daily-summary.yml`, todos los días 09:50 UTC (06:50 CLT verano / 05:50 invierno). Usa el mismo secret `CRON_SECRET` de GitHub.
+- **Prueba manual:** Actions → "Daily Summary (email)" → Run workflow.
+- **Vista previa sin enviar:**
+  ```bash
+  curl -X POST "https://flight-log-system-production.up.railway.app/api/cron/daily-summary?preview=1&format=text" \
+    -H "Authorization: Bearer <tu-CRON_SECRET>"
+  ```
