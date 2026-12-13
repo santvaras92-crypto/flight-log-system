@@ -348,6 +348,7 @@ export async function buildDailySummary(now = new Date()) {
     },
     newLast24h,
     negativeBalances,
+    positiveBalances: balances.filter((b) => b.balance > 0).sort((a, b) => b.balance - a.balance),
     ignoredDebts: { count: ignoredDebts.length, total: ignoredDebts.reduce((a, b) => a + b.balance, 0) },
     movedLast7d,
     recentFlights: recentFlights.map((f) => {
@@ -420,6 +421,10 @@ export function renderDailySummaryText(s: DailySummary): string {
   if (!s.negativeBalances.length) L.push('  (ninguno)');
   L.push(`  (No se consideran ${s.ignoredDebts.count} deudas históricas, total ${clp(s.ignoredDebts.total)}; reaparecen si su saldo cambia.)`);
   L.push('');
+  L.push('SALDOS A FAVOR (crédito del piloto):');
+  if (!s.positiveBalances.length) L.push('  (ninguno)');
+  s.positiveBalances.forEach((b) => L.push(`  · ${b.name} (${b.code}) ${clp(b.balance)} · últ. mov. ${fmtStoredDate(b.lastMovement)}`));
+  L.push('');
   L.push('Saldo 0 = al día. Negativo = deuda del piloto. Mismo cálculo que Pilot Accounts del dashboard.');
   return L.join('\n');
 }
@@ -467,6 +472,9 @@ ${table(['Piloto', 'Código', 'Saldo', 'Últ. movimiento'], s.movedLast7d.map((b
 ${h2(`Saldos negativos (deuda): ${s.negativeBalances.length} · total ${clp(s.negativeBalances.reduce((a, b) => a + b.balance, 0))}`)}
 ${table(['Piloto', 'Código', 'Saldo', 'Últ. movimiento'], s.negativeBalances.map((b) => [b.name, b.code, clp(b.balance), fmtStoredDate(b.lastMovement)]))}
 <p style="color:#666;font-size:12px;margin:4px 0">No se consideran ${s.ignoredDebts.count} deudas históricas (total ${esc(clp(s.ignoredDebts.total))}); reaparecen si su saldo cambia.</p>
+
+${h2(`Saldos a favor (crédito): ${s.positiveBalances.length}`)}
+${table(['Piloto', 'Código', 'Saldo', 'Últ. movimiento'], s.positiveBalances.map((b) => [b.name, b.code, clp(b.balance), fmtStoredDate(b.lastMovement)]))}
 
 <p style="color:#888;font-size:11px;margin-top:24px">Saldo 0 = al día; negativo = deuda del piloto. Cálculos iguales a los del admin dashboard (Pilot Accounts, Next Inspections, Compliance). Correo automático de solo lectura.<br>
 <a href="https://flight-log-system-production.up.railway.app/admin/dashboard">Abrir dashboard</a> · <a href="https://flight-log-system-production.up.railway.app/admin/validacion">Validación</a></p>
