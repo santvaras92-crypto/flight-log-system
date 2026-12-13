@@ -19,6 +19,27 @@ import { prisma } from '@/lib/prisma';
 
 const TZ = 'America/Santiago';
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Deudas históricas que NO se consideran en el resumen (Santiago, 13-dic-2026).
+ * Se ignoran solo mientras el saldo sea exactamente el monto registrado aquí:
+ * si cambia (nuevo vuelo, pago parcial, etc.) el piloto vuelve a aparecer.
+ */
+const IGNORED_HISTORICAL_DEBTS: Record<string, number> = {
+  AC: -837215,
+  FPRO: -319028,
+  RA: -231454,
+  'JT / SV': -191500,
+  ACPDV: -142386,
+  JT: -137640,
+  JM: -125000,
+  IA: -124000,
+  JB: -120200,
+  FH: -75000,
+  PV: -29469,
+  RC: -10536,
+  CVA: -1,
+};
 const OIL_INTERVAL = 50;
 const HUNDRED_INTERVAL = 100;
 
@@ -110,7 +131,7 @@ export async function buildDailySummary(now = new Date()) {
     }),
     prisma.pilotRegistration.findMany({ where: { estado: 'PENDIENTE' }, orderBy: { createdAt: 'asc' } }),
     prisma.flight.findMany({ select: { cliente: true, costo: true, fecha: true, createdAt: true } }),
-    prisma.deposit.findMany({ select: { monto: true, createdAt: true, User: { select: { codigo: true } } } }),
+    prisma.deposit.findMany({ select: { monto: true, fecha: true, createdAt: true, User: { select: { codigo: true } } } }),
     prisma.transaction.findMany({ where: { tipo: 'FUEL' }, select: { monto: true, createdAt: true, userId: true } }),
     prisma.flight.findMany({
       orderBy: [{ fecha: 'desc' }, { id: 'desc' }],
@@ -157,7 +178,7 @@ export async function buildDailySummary(now = new Date()) {
     const code = d.User?.codigo?.toUpperCase();
     if (!code) continue;
     deposits[code] = (deposits[code] || 0) + (num(d.monto) || 0);
-    touch(code, d.createdAt);
+    touch(code, d.fecha);
   }
   for (const cols of readCsvLines('Combustible', 'Planilla control combustible.csv')) {
     const code = (cols[1] || '').trim().toUpperCase();
@@ -173,7 +194,7 @@ export async function buildDailySummary(now = new Date()) {
     const code = (f.cliente || '').toUpperCase().trim();
     if (!code) continue;
     spent[code] = (spent[code] || 0) + (num(f.costo) || 0);
-    touch(code, f.createdAt);
+    touch(code, f.fecha);
   }
 
   const codes = new Set([...Object.keys(deposits), ...Object.keys(fuel), ...Object.keys(spent)]);
@@ -181,7 +202,9 @@ export async function buildDailySummary(now = new Date()) {
     const balance = Math.round(deposits[code] || 0) - Math.round(spent[code] || 0) + Math.round(fuel[code] || 0);
     return { code, name: names[code] || code, balance, lastMovement: lastMove[code] || null };
   });
-  const negativeBalances = balances.filter((b) => b.balance < 0).sort((a, b) => a.balance - b.balance);
+  const isIgnoredDebt = (b: { code: string; balance: number }) => IGNORED_HISTORICAL_DEBTS[b.code] === b.balance;
+  const ignoredDebts = balances.filter((b) => b.balance < 0 && isIgnoredDebt(b));
+  const negativeBalances = balances.filter((b) => b.balance < 0 && !isIgnoredDebt(b)).sort((a, b) => a.balance - b.balance);
   const movedLast7d = balances
     .filter((b) => b.lastMovement && b.lastMovement >= since7d)
     .sort((a, b) => (b.lastMovement!.getTime() - a.lastMovement!.getTime()));
@@ -325,6 +348,8 @@ export async function buildDailySummary(now = new Date()) {
     },
     newLast24h,
     negativeBalances,
+    positiveBalances: balances.filter((b) => b.balance > 0).sort((a, b) => b.balance - a.balance),
+    ignoredDebts: { count: ignoredDebts.length, total: ignoredDebts.reduce((a, b) => a + b.balance, 0) },
     movedLast7d,
     recentFlights: recentFlights.map((f) => {
       const code = (f.cliente || '').toUpperCase().trim();
@@ -335,8 +360,8 @@ export async function buildDailySummary(now = new Date()) {
         ruta: [f.aerodromoSalida, f.aerodromoDestino].filter(Boolean).join('→'),
         hobbs: `${num(f.hobbs_inicio) ?? '—'} → ${num(f.hobbs_fin) ?? '—'}`,
         tach: `${num(f.tach_inicio) ?? '—'} → ${num(f.tach_fin) ?? '—'}`,
-        diffHobbs: num(f.diff_hobbs),
-        diffTach: num(f.diff_tach),
+        diffHobbs: num(f.diff_hobbs) != null ? Number(num(f.diff_hobbs)!.toFixed(1)) : null,
+        diffTach: num(f.diff_tach) != null ? Number(num(f.diff_tach)!.toFixed(1)) : null,
         costo: num(f.costo) || 0,
         detalle: f.detalle || '',
       };
@@ -389,10 +414,16 @@ export function renderDailySummaryText(s: DailySummary): string {
   L.push('');
   L.push('SALDOS CON MOVIMIENTO ÚLTIMOS 7 DÍAS:');
   if (!s.movedLast7d.length) L.push('  (ninguno)');
-  s.movedLast7d.forEach((b) => L.push(`  · ${b.name} (${b.code}) ${clp(b.balance)} · últ. mov. ${fmtChileDate(b.lastMovement)}`));
+  s.movedLast7d.forEach((b) => L.push(`  · ${b.name} (${b.code}) ${clp(b.balance)} · últ. mov. ${fmtStoredDate(b.lastMovement)}`));
   L.push('');
   L.push(`SALDOS NEGATIVOS (deuda) – ${s.negativeBalances.length} pilotos, total ${clp(s.negativeBalances.reduce((a, b) => a + b.balance, 0))}:`);
-  s.negativeBalances.forEach((b) => L.push(`  · ${b.name} (${b.code}) ${clp(b.balance)} · últ. mov. ${fmtChileDate(b.lastMovement)}`));
+  s.negativeBalances.forEach((b) => L.push(`  · ${b.name} (${b.code}) ${clp(b.balance)} · últ. mov. ${fmtStoredDate(b.lastMovement)}`));
+  if (!s.negativeBalances.length) L.push('  (ninguno)');
+  L.push(`  (No se consideran ${s.ignoredDebts.count} deudas históricas, total ${clp(s.ignoredDebts.total)}; reaparecen si su saldo cambia.)`);
+  L.push('');
+  L.push('SALDOS A FAVOR (crédito del piloto):');
+  if (!s.positiveBalances.length) L.push('  (ninguno)');
+  s.positiveBalances.forEach((b) => L.push(`  · ${b.name} (${b.code}) ${clp(b.balance)} · últ. mov. ${fmtStoredDate(b.lastMovement)}`));
   L.push('');
   L.push('Saldo 0 = al día. Negativo = deuda del piloto. Mismo cálculo que Pilot Accounts del dashboard.');
   return L.join('\n');
@@ -436,10 +467,14 @@ ${h2('Últimos vuelos')}
 ${table(['Fecha', 'Piloto', 'Ruta', 'Hobbs', 'TACH', 'Costo', 'Detalle'], s.recentFlights.map((f) => [fmtStoredDate(f.fecha), f.piloto, f.ruta || '—', `${f.hobbs} (${f.diffHobbs ?? '—'})`, `${f.tach} (${f.diffTach ?? '—'})`, clp(f.costo), f.detalle]))}
 
 ${h2('Saldos con movimiento en los últimos 7 días')}
-${table(['Piloto', 'Código', 'Saldo', 'Últ. movimiento'], s.movedLast7d.map((b) => [b.name, b.code, clp(b.balance), fmtChileDate(b.lastMovement)]))}
+${table(['Piloto', 'Código', 'Saldo', 'Últ. movimiento'], s.movedLast7d.map((b) => [b.name, b.code, clp(b.balance), fmtStoredDate(b.lastMovement)]))}
 
 ${h2(`Saldos negativos (deuda): ${s.negativeBalances.length} · total ${clp(s.negativeBalances.reduce((a, b) => a + b.balance, 0))}`)}
-${table(['Piloto', 'Código', 'Saldo', 'Últ. movimiento'], s.negativeBalances.map((b) => [b.name, b.code, clp(b.balance), fmtChileDate(b.lastMovement)]))}
+${table(['Piloto', 'Código', 'Saldo', 'Últ. movimiento'], s.negativeBalances.map((b) => [b.name, b.code, clp(b.balance), fmtStoredDate(b.lastMovement)]))}
+<p style="color:#666;font-size:12px;margin:4px 0">No se consideran ${s.ignoredDebts.count} deudas históricas (total ${esc(clp(s.ignoredDebts.total))}); reaparecen si su saldo cambia.</p>
+
+${h2(`Saldos a favor (crédito): ${s.positiveBalances.length}`)}
+${table(['Piloto', 'Código', 'Saldo', 'Últ. movimiento'], s.positiveBalances.map((b) => [b.name, b.code, clp(b.balance), fmtStoredDate(b.lastMovement)]))}
 
 <p style="color:#888;font-size:11px;margin-top:24px">Saldo 0 = al día; negativo = deuda del piloto. Cálculos iguales a los del admin dashboard (Pilot Accounts, Next Inspections, Compliance). Correo automático de solo lectura.<br>
 <a href="https://flight-log-system-production.up.railway.app/admin/dashboard">Abrir dashboard</a> · <a href="https://flight-log-system-production.up.railway.app/admin/validacion">Validación</a></p>
