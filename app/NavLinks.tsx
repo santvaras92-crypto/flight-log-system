@@ -43,7 +43,7 @@ export default function NavLinks() {
   return (
     <div className="flex items-center gap-0.5 sm:gap-2">
       <Link 
-        href="/" 
+        href="/register" 
         className="px-2 sm:px-4 py-2 text-[10px] sm:text-sm font-semibold text-blue-100 hover:text-white hover:bg-white/15 rounded-lg transition-all"
       >
         <span className="hidden sm:inline">Registro</span>
