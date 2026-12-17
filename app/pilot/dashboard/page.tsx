@@ -32,8 +32,13 @@ export default async function PilotDashboardPage({
 
   const userId = isAdmin ? viewAsId : parseInt((session as any).userId);
   
+  // Todas las consultas van en paralelo (antes eran ~14 viajes secuenciales a la DB).
+  const now = new Date();
+  const oneYearAgo = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
+  const sep9_2020 = new Date('2020-09-09');
+
   // Get the logged-in pilot's data
-  const pilot = await prisma.user.findUnique({
+  const pilotPromise = prisma.user.findUnique({
     where: { id: userId },
     select: {
       id: true,
@@ -48,14 +53,8 @@ export default async function PilotDashboardPage({
     }
   });
 
-  if (!pilot) {
-    redirect("/login");
-  }
-
-  const pilotCode = (pilot.codigo || '').toUpperCase();
-
   // Get all flights for this pilot (only by pilotoId to match admin dashboard)
-  const pilotFlights = await prisma.flight.findMany({
+  const pilotFlightsPromise = prisma.flight.findMany({
     where: {
       pilotoId: userId
     },
@@ -87,7 +86,7 @@ export default async function PilotDashboardPage({
   });
 
   // Get deposits for this pilot
-  const pilotDeposits = await prisma.deposit.findMany({
+  const pilotDepositsPromise = prisma.deposit.findMany({
     where: { userId: userId },
     orderBy: { fecha: 'desc' },
     select: {
@@ -99,7 +98,7 @@ export default async function PilotDashboardPage({
   });
 
   // Get fuel logs for this pilot
-  const pilotFuelLogs = await prisma.fuelLog.findMany({
+  const pilotFuelLogsPromise = prisma.fuelLog.findMany({
     where: { userId: userId },
     orderBy: { fecha: 'desc' },
     select: {
@@ -176,9 +175,49 @@ export default async function PilotDashboardPage({
     return tach != null ? { tach, fecha: flight.fecha } : null;
   };
 
-  const currentTach = await getCurrentTach();
-  const lastOil = await getLastOilChangeTach();
-  const lastHundred = await getLastTachForDetalle('REVISION 100 HRS');
+  // Aircraft-wide data (fuel rate since Sep 9, 2020 and the last 365 days of flights)
+  const dbFuelSinceSepPromise = prisma.fuelLog.findMany({
+    where: { fecha: { gte: sep9_2020 } },
+    select: { litros: true, fecha: true }
+  });
+  const allFlightsSinceSepPromise = prisma.flight.findMany({
+    where: { fecha: { gte: sep9_2020 } },
+    select: { hobbs_inicio: true, hobbs_fin: true, diff_hobbs: true }
+  });
+  const flightsThisYearPromise = prisma.flight.findMany({
+    where: { fecha: { gte: oneYearAgo } },
+    select: { diff_tach: true, tach_inicio: true, tach_fin: true, diff_hobbs: true, fecha: true }
+  });
+
+  const [
+    pilot,
+    pilotFlights,
+    pilotDeposits,
+    pilotFuelLogs,
+    currentTach,
+    lastOil,
+    lastHundred,
+    dbFuelSinceSep,
+    allFlightsSinceSep,
+    flightsThisYear,
+  ] = await Promise.all([
+    pilotPromise,
+    pilotFlightsPromise,
+    pilotDepositsPromise,
+    pilotFuelLogsPromise,
+    getCurrentTach(),
+    getLastOilChangeTach(),
+    getLastTachForDetalle('REVISION 100 HRS'),
+    dbFuelSinceSepPromise,
+    allFlightsSinceSepPromise,
+    flightsThisYearPromise,
+  ]);
+
+  if (!pilot) {
+    redirect("/login");
+  }
+
+  const pilotCode = (pilot.codigo || '').toUpperCase();
   const oilTachBase = lastOil?.tach ?? null;
   const inspectTachBase = lastHundred?.tach ?? null;
 
@@ -189,21 +228,17 @@ export default async function PilotDashboardPage({
   const hundredHourRemaining = Math.max(0, INSPECT_100_INTERVAL - (inspectUsed < 0 ? 0 : inspectUsed));
 
   // === PREDICTIVE STATISTICS (same as admin dashboard) ===
-  const now = new Date();
   const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
   const sixtyDaysAgo = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
   const ninetyDaysAgo = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
   const prevThirtyStart = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
   const prevThirtyEnd = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-  const oneYearAgo = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
-  
-  const [flights30d, flights60d, flights90d, flightsPrev30d, flightsThisYear] = await Promise.all([
-    prisma.flight.findMany({ where: { fecha: { gte: thirtyDaysAgo } }, select: { diff_tach: true, tach_inicio: true, tach_fin: true, fecha: true } }),
-    prisma.flight.findMany({ where: { fecha: { gte: sixtyDaysAgo } }, select: { diff_tach: true, tach_inicio: true, tach_fin: true } }),
-    prisma.flight.findMany({ where: { fecha: { gte: ninetyDaysAgo } }, select: { diff_tach: true, tach_inicio: true, tach_fin: true } }),
-    prisma.flight.findMany({ where: { fecha: { gte: prevThirtyStart, lt: prevThirtyEnd } }, select: { diff_tach: true, tach_inicio: true, tach_fin: true } }),
-    prisma.flight.findMany({ where: { fecha: { gte: oneYearAgo } }, select: { diff_tach: true, tach_inicio: true, tach_fin: true, diff_hobbs: true } }),
-  ]);
+
+  // Same windows as before, filtered in memory from the 365-day query (one round trip instead of five)
+  const flights30d = flightsThisYear.filter(f => f.fecha >= thirtyDaysAgo);
+  const flights60d = flightsThisYear.filter(f => f.fecha >= sixtyDaysAgo);
+  const flights90d = flightsThisYear.filter(f => f.fecha >= ninetyDaysAgo);
+  const flightsPrev30d = flightsThisYear.filter(f => f.fecha >= prevThirtyStart && f.fecha < prevThirtyEnd);
   
   const computeTachHours = (flights: { diff_tach: any; tach_inicio: any; tach_fin: any }[]) => {
     let sum = 0;
@@ -260,8 +295,6 @@ export default async function PilotDashboardPage({
   const stdDev = Math.sqrt(variance);
 
   // Global Fuel Rate calculation (same as admin dashboard - aircraft-wide, not pilot-specific)
-  const sep9_2020 = new Date('2020-09-09');
-  
   // Get total fuel consumed since Sep 9, 2020 from CSV
   let globalFuelLitros = 0;
   try {
@@ -292,10 +325,6 @@ export default async function PilotDashboardPage({
   } catch {}
   
   // Add DB fuel logs since Sep 9, 2020
-  const dbFuelSinceSep = await prisma.fuelLog.findMany({
-    where: { fecha: { gte: sep9_2020 } },
-    select: { litros: true, fecha: true }
-  });
   const dbFuelLatest = dbFuelSinceSep.length > 0 ? dbFuelSinceSep.reduce((max, f) => f.fecha > max ? f.fecha : max, sep9_2020) : null;
   // Only add DB fuel if it's after CSV data
   if (dbFuelLatest) {
@@ -305,10 +334,6 @@ export default async function PilotDashboardPage({
   }
   
   // Get total hours since Sep 9, 2020 (all flights, not just this pilot)
-  const allFlightsSinceSep = await prisma.flight.findMany({
-    where: { fecha: { gte: sep9_2020 } },
-    select: { hobbs_inicio: true, hobbs_fin: true, diff_hobbs: true }
-  });
   const globalHoursSinceSep = allFlightsSinceSep.reduce((sum, f) => {
     const dh = toNumber(f.diff_hobbs);
     const hi = toNumber(f.hobbs_inicio);

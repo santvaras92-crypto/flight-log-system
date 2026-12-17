@@ -52,6 +52,33 @@ export default async function ValidacionPage() {
     }),
   ]);
 
+  // Last counters per aircraft: same query for every submission of that
+  // aircraft, so run it once per matricula instead of once per submission.
+  const lastFlightByAircraft = new Map<string, ReturnType<typeof fetchLastFlight>>();
+  function fetchLastFlight(matricula: string) {
+    return prisma.flight.findFirst({
+      where: { aircraftId: matricula, hobbs_fin: { not: null } },
+      orderBy: { hobbs_fin: 'desc' },
+      select: { hobbs_fin: true, tach_fin: true },
+    });
+  }
+  const getLastFlight = (matricula: string) => {
+    if (!lastFlightByAircraft.has(matricula)) lastFlightByAircraft.set(matricula, fetchLastFlight(matricula));
+    return lastFlightByAircraft.get(matricula)!;
+  };
+
+  // Pilot registrations don't depend on the flights: start them now, in parallel
+  const pilotRegsPromise = Promise.all([
+    prisma.pilotRegistration.findMany({
+      where: { estado: 'PENDIENTE' },
+      orderBy: { createdAt: 'desc' },
+    }),
+    prisma.user.findMany({
+      where: { rol: 'PILOTO' },
+      select: { id: true, nombre: true, codigo: true, email: true, documento: true, telefono: true, licencia: true },
+    }),
+  ]);
+
   // Process flight submissions with last counter values
   const flightsDto = await Promise.all(pendingFlights.map(async (s) => {
     // If submission already has a Flight, use its data directly
@@ -64,11 +91,7 @@ export default async function ValidacionPage() {
       lastTach = s.Flight.tach_inicio?.toString() || '0';
     } else {
       // If no Flight yet, get the last flight by hobbs_fin DESC
-      const lastFlight = await prisma.flight.findFirst({
-        where: { aircraftId: s.Aircraft.matricula, hobbs_fin: { not: null } },
-        orderBy: { hobbs_fin: 'desc' },
-        select: { hobbs_fin: true, tach_fin: true },
-      });
+      const lastFlight = await getLastFlight(s.Aircraft.matricula);
 
       lastHobbs = (lastFlight?.hobbs_fin ?? s.Aircraft.hobbs_actual).toString();
       lastTach = (lastFlight?.tach_fin ?? s.Aircraft.tach_actual).toString();
@@ -77,13 +100,12 @@ export default async function ValidacionPage() {
     // UF of the FLIGHT date (not the approval date), so the rate is the one
     // that was valid the day the flight actually happened.
     const flightDate = s.Flight?.fecha ?? s.fechaVuelo ?? new Date();
-    const uf = await getUFValueForDate(flightDate);
-    const defaultRate = calculateUFRate(4.5, uf.valor);
-    const defaultInstructorRate = calculateUFRate(1.3, uf.valor);
-
+    // UF (external API) and the pilot's recent rates (DB) in parallel
+    const [uf, recentFlights] = await Promise.all([
+      getUFValueForDate(flightDate),
     // Last 3 validated flights of this pilot — shows the admin what rates were
     // actually charged recently (airplane rate + instructor rate).
-    const recentFlights = await prisma.flight.findMany({
+    prisma.flight.findMany({
       where: {
         pilotoId: s.User.id,
         tarifa: { not: null },
@@ -92,7 +114,10 @@ export default async function ValidacionPage() {
       orderBy: [{ fecha: 'desc' }, { id: 'desc' }],
       take: 3,
       select: { id: true, fecha: true, tarifa: true, instructor_rate: true, diff_hobbs: true, costo: true, copiloto: true },
-    });
+    }),
+    ]);
+    const defaultRate = calculateUFRate(4.5, uf.valor);
+    const defaultInstructorRate = calculateUFRate(1.3, uf.valor);
     const recentRates = recentFlights.map(f => ({
       id: f.id,
       fecha: f.fecha?.toISOString() || null,
@@ -145,6 +170,8 @@ export default async function ValidacionPage() {
         costo: s.Flight.costo?.toString() || null,
       } : null,
       ufValor: uf.valor,
+      ufExacta: uf.exacta,
+      ufFecha: uf.fecha,
       defaultRate,
       defaultInstructorRate,
       recentRates,
@@ -152,16 +179,7 @@ export default async function ValidacionPage() {
   }));
 
   // Pending pilot registrations + similar existing pilots (computed server-side)
-  const [pendingPilotRegs, allPilots] = await Promise.all([
-    prisma.pilotRegistration.findMany({
-      where: { estado: 'PENDIENTE' },
-      orderBy: { createdAt: 'desc' },
-    }),
-    prisma.user.findMany({
-      where: { rol: 'PILOTO' },
-      select: { id: true, nombre: true, codigo: true, email: true, documento: true, telefono: true, licencia: true },
-    }),
-  ]);
+  const [pendingPilotRegs, allPilots] = await pilotRegsPromise;
   const pilotRegData = pendingPilotRegs.map(reg => ({
     id: reg.id,
     nombre: reg.nombre,
