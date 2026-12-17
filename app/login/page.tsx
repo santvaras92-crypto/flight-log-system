@@ -146,7 +146,7 @@ export default function LoginPage() {
       <div className="w-full max-w-sm space-y-6">
         <div className="flex justify-center">
           <div className="bg-gradient-to-r from-blue-700 via-blue-800 to-indigo-900 rounded-xl p-4 shadow-lg">
-            <img src="/logo.png" alt="CC-AQI" className="h-[8.162rem] w-auto" />
+            <img src="/logo-sm.png" alt="CC-AQI" className="h-[8.162rem] w-auto" />
           </div>
         </div>
         <form onSubmit={handleSubmit} className="bg-white dark:bg-card shadow rounded p-6 space-y-4">

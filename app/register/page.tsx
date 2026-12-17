@@ -6,7 +6,23 @@ import path from 'path';
 export const dynamic = 'force-dynamic';
 
 export default async function RegistroPage() {
-  const users = await prisma.user.findMany();
+  const [users, lastFlight] = await Promise.all([
+    // Solo los campos que se usan (antes traía todas las columnas de todos los usuarios)
+    prisma.user.findMany({ select: { id: true, rol: true, codigo: true, email: true, nombre: true } }),
+    // Últimos contadores Hobbs y Tach del vuelo con mayor HOBBS para CC-AQI
+    prisma.flight.findFirst({
+      where: { aircraftId: "CC-AQI", hobbs_fin: { not: null } },
+      orderBy: [{ hobbs_fin: "desc" }, { fecha: "desc" }, { id: "desc" }],
+      select: {
+        hobbs_fin: true,
+        tach_fin: true,
+        airframe_hours: true,
+        engine_hours: true,
+        propeller_hours: true,
+        aerodromoDestino: true,
+      },
+    }),
+  ]);
   
   // Read allowed pilot codes from official CSV (Base de dato pilotos)
   let allowedPilotCodes: string[] = [];
@@ -52,20 +68,6 @@ export default async function RegistroPage() {
   const allPilots = [...csvPilotOpts, ...registeredPilotOpts].sort((a, b) => 
     a.label.localeCompare(b.label, 'es', { sensitivity: 'base' })
   );
-
-  // Obtener los últimos contadores Hobbs y Tach del vuelo con mayor HOBBS para CC-AQI
-  const lastFlight = await prisma.flight.findFirst({
-    where: { aircraftId: "CC-AQI", hobbs_fin: { not: null } },
-    orderBy: [{ hobbs_fin: "desc" }, { fecha: "desc" }, { id: "desc" }],
-    select: { 
-      hobbs_fin: true, 
-      tach_fin: true,
-      airframe_hours: true,
-      engine_hours: true,
-      propeller_hours: true,
-      aerodromoDestino: true,
-    },
-  });
 
   const lastCounters = {
     hobbs: lastFlight?.hobbs_fin ? Number(lastFlight.hobbs_fin) : null,

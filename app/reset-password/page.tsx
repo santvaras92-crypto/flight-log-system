@@ -92,7 +92,7 @@ function ResetPasswordContent() {
       <div className="min-h-screen flex items-center justify-center bg-gray-100 dark:bg-muted p-4">
         <div className="w-full max-w-sm space-y-6">
           <div className="flex justify-center">
-            <img src="/logo.png" alt="CC-AQI" className="h-[8.162rem] w-auto" />
+            <img src="/logo-sm.png" alt="CC-AQI" className="h-[8.162rem] w-auto" />
           </div>
           <div className="bg-white dark:bg-card shadow rounded p-6 space-y-4 text-center">
             <h1 className="text-xl font-semibold text-red-600 dark:text-red-400">Link Inválido</h1>
@@ -116,7 +116,7 @@ function ResetPasswordContent() {
       <div className="min-h-screen flex items-center justify-center bg-gray-100 dark:bg-muted p-4">
         <div className="w-full max-w-sm space-y-6">
           <div className="flex justify-center">
-            <img src="/logo.png" alt="CC-AQI" className="h-[8.162rem] w-auto" />
+            <img src="/logo-sm.png" alt="CC-AQI" className="h-[8.162rem] w-auto" />
           </div>
           <div className="bg-white dark:bg-card shadow rounded p-6 space-y-4 text-center">
             <div className="flex justify-center mb-2"><Icon name="checkCircle" className="w-16 h-16 text-green-500" /></div>
@@ -138,7 +138,7 @@ function ResetPasswordContent() {
     <div className="min-h-screen flex items-center justify-center bg-gray-100 dark:bg-muted p-4">
       <div className="w-full max-w-sm space-y-6">
         <div className="flex justify-center">
-          <img src="/logo.png" alt="CC-AQI" className="h-[8.162rem] w-auto" />
+          <img src="/logo-sm.png" alt="CC-AQI" className="h-[8.162rem] w-auto" />
         </div>
         <form onSubmit={handleSubmit} className="bg-white dark:bg-card shadow rounded p-6 space-y-4">
           <h1 className="text-xl font-semibold text-gray-700 dark:text-foreground-soft">Nueva Contraseña</h1>

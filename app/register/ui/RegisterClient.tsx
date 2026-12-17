@@ -8,7 +8,7 @@ import { createDeposit } from '../../actions/create-deposit';
 import { findOrCreatePilotByCode } from '../../actions/find-or-create-pilot';
 import Link from 'next/link';
 import ImagePreviewModal from '@/app/components/ImagePreviewModal';
-import { generateFlightLogbookPDF, type FlightLogbookData } from '../../../lib/generate-flight-logbook-pdf';
+import type { FlightLogbookData } from '../../../lib/generate-flight-logbook-pdf';
 import { todayLocalString } from '../../../lib/date-utils';
 import { Icon } from '../../components/Icon';
 
@@ -1303,6 +1303,8 @@ export default function RegisterClient({
                   type="button"
                   onClick={async () => {
                     try {
+                      // jsPDF se carga solo al pedir el PDF (no infla la carga inicial)
+                      const { generateFlightLogbookPDF } = await import('../../../lib/generate-flight-logbook-pdf');
                       await generateFlightLogbookPDF(flightData);
                     } catch (error) {
                       console.error('Error generating PDF:', error);

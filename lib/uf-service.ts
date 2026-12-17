@@ -24,6 +24,13 @@ const CACHE_DURATION = 60 * 60 * 1000;
 
 let cachedUF: UFData | null = null;
 
+// mindicador.cl a veces tarda decenas de segundos o no responde. Sin timeout,
+// la página que lo llama (ej. /admin/validacion) queda colgada esperando.
+const FETCH_TIMEOUT_MS = 4000;
+// Tras un fallo, no reintentar en cada carga de página durante este lapso.
+const FAILURE_BACKOFF_MS = 10 * 60 * 1000;
+let lastLatestFailureAt = 0;
+
 /**
  * Fetch current UF value from mindicador.cl
  * Uses caching to avoid excessive API calls
@@ -34,9 +41,16 @@ export async function getUFValue(): Promise<{ valor: number; fecha: string }> {
     return { valor: cachedUF.valor, fecha: cachedUF.fecha };
   }
 
+  // Recent failure: skip the network and use the fallback right away
+  if (Date.now() - lastLatestFailureAt < FAILURE_BACKOFF_MS) {
+    if (cachedUF) return { valor: cachedUF.valor, fecha: cachedUF.fecha };
+    return { valor: 38500, fecha: new Date().toISOString() };
+  }
+
   try {
     const response = await fetch('https://mindicador.cl/api/uf', {
       next: { revalidate: 3600 }, // Next.js cache for 1 hour
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
 
     if (!response.ok) {
@@ -62,6 +76,7 @@ export async function getUFValue(): Promise<{ valor: number; fecha: string }> {
     return { valor: latestUF.valor, fecha: latestUF.fecha };
   } catch (error) {
     console.error('Error fetching UF:', error);
+    lastLatestFailureAt = Date.now();
 
     // Return cached value even if expired, as fallback
     if (cachedUF) {
@@ -79,6 +94,8 @@ export async function getUFValue(): Promise<{ valor: number; fecha: string }> {
 // A past date's UF never changes, so this cache is safe to keep for the
 // lifetime of the server process.
 const dateCache = new Map<string, { valor: number; fecha: string }>();
+// Dates with no published value, or that failed recently → when to retry (ms).
+const dateRetryAfter = new Map<string, number>();
 
 /**
  * Fetch the UF value for a SPECIFIC calendar date from mindicador.cl.
@@ -107,10 +124,12 @@ export async function getUFValueForDate(
 
   const cached = dateCache.get(key);
   if (cached) return cached;
+  if ((dateRetryAfter.get(key) ?? 0) > Date.now()) return getUFValue();
 
   try {
     const response = await fetch(`https://mindicador.cl/api/uf/${key}`, {
       next: { revalidate: 86400 }, // 1 day — past UF values are immutable
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
 
     if (!response.ok) {
@@ -121,6 +140,7 @@ export async function getUFValueForDate(
 
     // No value published for that exact date → use the latest available UF.
     if (!data.serie || data.serie.length === 0) {
+      dateRetryAfter.set(key, Date.now() + FAILURE_BACKOFF_MS);
       return getUFValue();
     }
 
@@ -129,6 +149,7 @@ export async function getUFValueForDate(
     return uf;
   } catch (error) {
     console.error(`Error fetching UF for ${key}:`, error);
+    dateRetryAfter.set(key, Date.now() + FAILURE_BACKOFF_MS);
     // Fall back to the latest UF so approval never blocks.
     return getUFValue();
   }
