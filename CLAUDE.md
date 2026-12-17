@@ -36,7 +36,7 @@ npx tsx scripts/<name>.ts   # one-off maintenance/diagnostic scripts
 
 There is no test suite. To check a change, type-check and build, run a script against the DB, or exercise the app.
 
-**Database caution:** `.env` holds a `DATABASE_URL` pointing at the Railway production Postgres (`*.proxy.rlwy.net`). `npx tsx scripts/...`, `prisma db push`, and `prisma studio` therefore hit **production data** unless you override `DATABASE_URL`. `.env.local` (used by `next dev`) may point elsewhere. Confirm before running anything that writes. `npm start` itself runs `prisma db push --accept-data-loss` on boot, so schema changes are applied on deploy.
+**Database caution:** `.env` holds a `DATABASE_URL` pointing at the Railway production Postgres (`*.proxy.rlwy.net`). `npx tsx scripts/...`, `prisma db push`, and `prisma studio` therefore hit **production data** unless you override `DATABASE_URL`. `.env.local` (used by `next dev`) may point elsewhere. Confirm before running anything that writes. `npm start` no longer runs `prisma db push` (removed dic-2026: it slowed every boot and could drop data silently). A schema change is NOT applied on deploy: after the user confirms (Regla crítica #1), run `npm run db:push` against production by hand, before or right after deploying the code that needs it.
 
 ## Architecture
 
