@@ -9,41 +9,9 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
   const page = Number(searchParams?.page || 1);
   const pageSize = Number(searchParams?.pageSize || 200);
   const skip = (page - 1) * pageSize;
-  const [users, aircraft, flights, allFlightsComplete, allFlightsLight, submissions, components, transactions, totalFlights, depositsFromDB, fuelLogs, overviewMetrics] = await Promise.all([
+  const [users, aircraft, allFlightsComplete, submissions, components, transactions, depositsFromDB, fuelLogs, overviewMetrics] = await Promise.all([
     prisma.user.findMany(),
     prisma.aircraft.findMany(),
-    prisma.flight.findMany({
-      orderBy: [{ fecha: "desc" }, { createdAt: "desc" }],
-      skip,
-      take: pageSize,
-      select: {
-        id: true,
-        fecha: true,
-        createdAt: true,
-        hobbs_inicio: true,
-        hobbs_fin: true,
-        tach_inicio: true,
-        tach_fin: true,
-        diff_hobbs: true,
-        diff_tach: true,
-        costo: true,
-        tarifa: true,
-        instructor_rate: true,
-        copiloto: true,
-        cliente: true,
-        instructor: true,
-        detalle: true,
-        aircraftId: true,
-        piloto_raw: true,
-        pilotoId: true,
-        airframe_hours: true,
-        engine_hours: true,
-        propeller_hours: true,
-        aerodromoSalida: true,
-        aerodromoDestino: true,
-        EngineMonitorFlights: { where: { isGroundRun: false }, select: { id: true } },
-      }
-    }),
     // All flights with complete data for client filtering in FlightsTable
     prisma.flight.findMany({
       orderBy: [{ fecha: "desc" }, { createdAt: "desc" }],
@@ -75,7 +43,6 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
         EngineMonitorFlights: { where: { isGroundRun: false }, select: { id: true } },
       }
     }),
-    prisma.flight.findMany({ orderBy: { fecha: "desc" }, select: { id: true, fecha: true, cliente: true, diff_hobbs: true, costo: true } }), // Lightweight for Active Pilots calculation
     prisma.flightSubmission.findMany({
       include: {
         ImageLog: true,
@@ -88,7 +55,6 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
     }),
     prisma.component.findMany(),
     prisma.transaction.findMany({ orderBy: { createdAt: "desc" }, take: 500 }),
-    prisma.flight.count(),
     prisma.deposit.findMany({
       include: { User: { select: { codigo: true } } },
       orderBy: { fecha: "desc" }
@@ -520,6 +486,12 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
       };
     })(),
   ]);
+  // The paged list, the lightweight list and the count all come from the one
+  // full query above (same order), instead of three more trips to the DB.
+  const flights = allFlightsComplete.slice(skip, skip + pageSize);
+  const allFlightsLight = allFlightsComplete;
+  const totalFlights = allFlightsComplete.length;
+
 
   // Read allowed pilot codes from official CSV (Base de dato pilotos)
   let allowedPilotCodes: string[] = [];
@@ -940,7 +912,8 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
   });
 
   const data = {
-    users: users.map(u => ({ ...u, saldo_cuenta: Number(u.saldo_cuenta), tarifa_hora: Number(u.tarifa_hora) })),
+    // Never send password hashes or reset tokens to the browser
+    users: users.map(({ password: _pw, resetToken: _rt, resetTokenExpiry: _rte, ...u }) => ({ ...u, saldo_cuenta: Number(u.saldo_cuenta), tarifa_hora: Number(u.tarifa_hora) })),
     aircraft: aircraft.map(a => ({ ...a, hobbs_actual: Number(a.hobbs_actual), tach_actual: Number(a.tach_actual) })),
     flights: flights.map(f => ({ ...f, hobbs_inicio: Number(f.hobbs_inicio), hobbs_fin: Number(f.hobbs_fin), tach_inicio: Number(f.tach_inicio), tach_fin: Number(f.tach_fin), diff_hobbs: Number(f.diff_hobbs), diff_tach: Number(f.diff_tach), costo: Number(f.costo), tarifa: f.tarifa ? Number(f.tarifa) : null, piloto_raw: f.piloto_raw || null, engineFlightIds: f.EngineMonitorFlights.map((e: any) => e.id), EngineMonitorFlights: undefined })),
     allFlights: allFlightsLight.map((f: any) => ({ id: f.id, fecha: f.fecha, cliente: f.cliente || null, diff_hobbs: Number(f.diff_hobbs), costo: Number(f.costo) })), // Lightweight for Active Pilots

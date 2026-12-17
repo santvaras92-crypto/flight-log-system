@@ -3,7 +3,6 @@ import { useMemo, useState, useEffect, useRef, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTheme } from "next-themes";
 import { Chart, LineController, LineElement, PointElement, LinearScale, Title, CategoryScale, BarController, BarElement, Legend, Tooltip, Filler, DoughnutController, ArcElement } from "chart.js";
-import { generateAccountStatementPDF } from "../../../../lib/generate-account-pdf";
 import { formatFecha, parseLocalDate, toDateString, getDateYear } from "../../../../lib/date-utils";
 import ImagePreviewModal from "../../../components/ImagePreviewModal";
 import { Icon, type IconName } from "../../../components/Icon";
@@ -14,7 +13,12 @@ import { guardarComponente, eliminarComponente } from "../../../actions/gestiona
 import { guardarDirectiva, eliminarDirectiva } from "../../../actions/gestionar-directiva";
 import { runAuditNow } from "../../../actions/run-audit";
 import { updateFuelLog } from "../../../actions/update-fuel-log";
-import EngineAnalysis from "./EngineAnalysis";
+import dynamic from "next/dynamic";
+// Engine analysis (Chart.js + annotation plugin, ~1.3k lines) only loads when its tab opens
+const EngineAnalysis = dynamic(() => import("./EngineAnalysis"), {
+  ssr: false,
+  loading: () => <div className="p-6 text-sm text-slate-500">Cargando análisis de motor…</div>,
+});
 
 Chart.register(LineController, LineElement, PointElement, LinearScale, Title, CategoryScale, BarController, BarElement, Legend, Tooltip, Filler, DoughnutController, ArcElement);
 
@@ -2485,6 +2489,8 @@ function FlightsTable({ flights, allFlightsComplete, users, editMode = false, cl
                     monto: f.monto,
                   }));
 
+                  // jsPDF only loads when a statement is generated
+                  const { generateAccountStatementPDF } = await import("../../../../lib/generate-account-pdf");
                   await generateAccountStatementPDF({
                     clientCode: code,
                     clientName: clientName,
