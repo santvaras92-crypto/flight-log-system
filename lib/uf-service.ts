@@ -27,6 +27,8 @@ let cachedUF: UFData | null = null;
 // mindicador.cl a veces tarda decenas de segundos o no responde. Sin timeout,
 // la página que lo llama (ej. /admin/validacion) queda colgada esperando.
 const FETCH_TIMEOUT_MS = 4000;
+// UF of a specific date: a bit more patience, since there is no fallback.
+const DATE_FETCH_TIMEOUT_MS = 8000;
 // Tras un fallo, no reintentar en cada carga de página durante este lapso.
 const FAILURE_BACKOFF_MS = 10 * 60 * 1000;
 let lastLatestFailureAt = 0;
@@ -92,30 +94,27 @@ export async function getUFValue(): Promise<{ valor: number; fecha: string }> {
 
 // Cache UF values per specific calendar date (key "DD-MM-YYYY").
 // A past date's UF never changes, so this cache is safe to keep for the
-// lifetime of the server process.
+// lifetime of the server process. Only exact values are cached.
 const dateCache = new Map<string, { valor: number; fecha: string }>();
-// Dates with no published value, or that failed recently → when to retry (ms).
-const dateRetryAfter = new Map<string, number>();
 
 /**
  * Fetch the UF value for a SPECIFIC calendar date from mindicador.cl.
  *
- * Why: a flight must be charged with the UF of the day it was FLOWN, not the
- * day it happens to be approved. Using the latest UF (getUFValue) caused two
- * flights from different days to be billed with the same UF.
+ * A flight must be charged with the UF of the exact day it was FLOWN. There
+ * is NO fallback to another day's UF: if the value for that date can't be
+ * obtained, `exacta` is false and `valor` is 0, so the caller must not use it
+ * (the validation page then asks for a reload or a manual rate).
  *
  * @param date - The flight date (Date or ISO / YYYY-MM-DD string).
- * @returns The UF value for that date. If the date has no published value
- *          (weekend, holiday, or a future date), falls back to the latest UF.
  */
 export async function getUFValueForDate(
   date: Date | string,
-): Promise<{ valor: number; fecha: string }> {
+): Promise<{ valor: number; fecha: string; exacta: boolean }> {
   // Extract the calendar date. Flights are anchored at noon, and the app
   // formats dates from their UTC parts (see lib/date-utils.ts), so we do the
   // same here to stay consistent regardless of server timezone.
   const d = new Date(date);
-  if (isNaN(d.getTime())) return getUFValue();
+  if (isNaN(d.getTime())) return { valor: 0, fecha: String(date), exacta: false };
 
   const dd = String(d.getUTCDate()).padStart(2, '0');
   const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
@@ -123,13 +122,13 @@ export async function getUFValueForDate(
   const key = `${dd}-${mm}-${yyyy}`;
 
   const cached = dateCache.get(key);
-  if (cached) return cached;
-  if ((dateRetryAfter.get(key) ?? 0) > Date.now()) return getUFValue();
+  if (cached) return { ...cached, exacta: true };
 
   try {
     const response = await fetch(`https://mindicador.cl/api/uf/${key}`, {
       next: { revalidate: 86400 }, // 1 day — past UF values are immutable
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      // Without a timeout a slow mindicador.cl leaves the page hanging.
+      signal: AbortSignal.timeout(DATE_FETCH_TIMEOUT_MS),
     });
 
     if (!response.ok) {
@@ -137,21 +136,18 @@ export async function getUFValueForDate(
     }
 
     const data: MindicadorResponse = await response.json();
-
-    // No value published for that exact date → use the latest available UF.
-    if (!data.serie || data.serie.length === 0) {
-      dateRetryAfter.set(key, Date.now() + FAILURE_BACKOFF_MS);
-      return getUFValue();
+    const point = data.serie?.[0];
+    // The value must belong to that exact date, never another day's.
+    if (!point || !point.valor || !point.fecha?.startsWith(`${yyyy}-${mm}-${dd}`)) {
+      throw new Error(`No UF published for ${key}`);
     }
 
-    const uf = { valor: data.serie[0].valor, fecha: data.serie[0].fecha };
+    const uf = { valor: point.valor, fecha: point.fecha };
     dateCache.set(key, uf);
-    return uf;
+    return { ...uf, exacta: true };
   } catch (error) {
     console.error(`Error fetching UF for ${key}:`, error);
-    dateRetryAfter.set(key, Date.now() + FAILURE_BACKOFF_MS);
-    // Fall back to the latest UF so approval never blocks.
-    return getUFValue();
+    return { valor: 0, fecha: `${yyyy}-${mm}-${dd}`, exacta: false };
   }
 }
 

@@ -170,6 +170,8 @@ export default async function ValidacionPage() {
         costo: s.Flight.costo?.toString() || null,
       } : null,
       ufValor: uf.valor,
+      ufExacta: uf.exacta,
+      ufFecha: uf.fecha,
       defaultRate,
       defaultInstructorRate,
       recentRates,

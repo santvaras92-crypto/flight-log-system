@@ -73,6 +73,9 @@ interface FlightItem {
     costo: string | null;
   } | null;
   ufValor: number;
+  // false = no se pudo obtener la UF del día exacto del vuelo (valor 0)
+  ufExacta: boolean;
+  ufFecha: string;
   defaultRate: number;
   defaultInstructorRate: number;
   recentRates?: {
@@ -195,6 +198,10 @@ export default function ValidacionClient({
 
   const handleApproveFlightSubmission = async (flight: FlightItem) => {
     const submissionId = flight.id;
+    if (!flight.ufExacta && (rates[submissionId] === undefined || (flight.copiloto && instructorRates[submissionId] === undefined))) {
+      setMessage('Error: no se pudo obtener la UF del día del vuelo. Recarga la página o ingresa la tarifa a mano.');
+      return;
+    }
     const rate = parseFloat(getRate(submissionId, flight.defaultRate));
     // Default instructor rate: 1.3 UF (de la fecha del vuelo) si hay copiloto, 0 si no
     const defaultInstRate = flight.copiloto ? flight.defaultInstructorRate.toString() : '0';
@@ -362,6 +369,14 @@ export default function ValidacionClient({
                       {/* UF Badge and Rate Inputs */}
                       <div className="mb-6 p-4 bg-slate-50 dark:bg-muted rounded-lg">
                         {/* UF Info Badge */}
+                        {!flight.ufExacta ? (
+                        <div className="mb-4 pb-3 border-b border-slate-200 dark:border-edge">
+                          <div className="flex items-center gap-2 bg-red-100 dark:bg-red-500/15 text-red-800 dark:text-red-300 px-3 py-2 rounded-lg text-sm font-medium">
+                            <Icon name="chart" className="w-4 h-4" />
+                            No se pudo obtener la UF del {flight.ufFecha.split('-').reverse().join('-')} (mindicador.cl no respondió). Recarga la página; no se usa la UF de otro día. Para aprobar sin recargar, ingresa la tarifa a mano.
+                          </div>
+                        </div>
+                        ) : (
                         <div className="flex items-center gap-3 mb-4 pb-3 border-b border-slate-200 dark:border-edge">
                           <div className="flex items-center gap-2 bg-blue-100 dark:bg-blue-500/15 text-blue-800 dark:text-blue-300 px-3 py-1.5 rounded-full">
                             <Icon name="chart" className="w-4 h-4" />
@@ -373,6 +388,7 @@ export default function ValidacionClient({
                             Instructor: 1.3 UF × ${formatUFDisplay(flight.ufValor)} = <span className="font-semibold">${flight.defaultInstructorRate.toLocaleString('es-CL')}</span>/hora
                           </div>
                         </div>
+                        )}
 
                         {/* Recent rates charged to this pilot (last 3 flights) */}
                         {flight.recentRates && flight.recentRates.length > 0 && (
