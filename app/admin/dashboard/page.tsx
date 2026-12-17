@@ -2,12 +2,28 @@ import { prisma } from "@/lib/prisma";
 import DashboardClient from "./ui/DashboardClient";
 import fs from "fs";
 import path from "path";
+import { getDashboardData, onDashboardInvalidated, prewarmDashboardData } from "@/lib/dashboard-cache";
 
 export const revalidate = 0;
+
+// Rebuild the default view in the background after any DB write, so coming
+// back to the dashboard (from /register, /admin/validacion…) is instant.
+onDashboardInvalidated(() => prewarmDashboardData("1:200", () => buildDashboardProps(1, 200)));
 
 export default async function AdminDashboardPage({ searchParams }: { searchParams?: { page?: string; pageSize?: string } }) {
   const page = Number(searchParams?.page || 1);
   const pageSize = Number(searchParams?.pageSize || 200);
+  const props = await getDashboardData(`${page}:${pageSize}`, () => buildDashboardProps(page, pageSize));
+  return (
+    <div className="min-h-screen w-full">
+      <div className="max-w-7xl mx-auto px-6 py-8">
+        <DashboardClient {...props} />
+      </div>
+    </div>
+  );
+}
+
+async function buildDashboardProps(page: number, pageSize: number) {
   const skip = (page - 1) * pageSize;
   const [users, aircraft, allFlightsComplete, submissions, components, transactions, depositsFromDB, fuelLogs, overviewMetrics] = await Promise.all([
     prisma.user.findMany(),
@@ -1272,11 +1288,5 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
     })()
   };
 
-  return (
-    <div className="min-h-screen w-full">
-      <div className="max-w-7xl mx-auto px-6 py-8">
-        <DashboardClient initialData={data} overviewMetrics={overviewMetrics} pagination={{ page, pageSize, total: totalFlights }} allowedPilotCodes={allowedPilotCodes} registeredPilotCodes={registeredPilotCodes} csvPilotNames={csvPilotNames} />
-      </div>
-    </div>
-  );
+  return { initialData: data, overviewMetrics, pagination: { page, pageSize, total: totalFlights }, allowedPilotCodes, registeredPilotCodes, csvPilotNames };
 }
