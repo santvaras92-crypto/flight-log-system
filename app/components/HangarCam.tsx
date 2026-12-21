@@ -105,7 +105,7 @@ export default function HangarCam({ refreshKey = 0, showSettings = false }: { re
       </button>
       <div className="px-4 sm:px-6 py-2 flex items-center justify-between flex-wrap gap-x-4 gap-y-1">
         <p className="text-xs text-slate-500 dark:text-muted-foreground">
-          Se actualiza cada 30 minutos de día. Es solo una referencia: revisa el METAR y el pronóstico antes de volar.
+          Se actualiza cada 30 minutos de día. Es solo una referencia: revisa el pronóstico antes de volar.
         </p>
         {settings}
       </div>
