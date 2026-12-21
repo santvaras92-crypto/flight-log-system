@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import HangarCam from "../../components/HangarCam";
+import EstacionForm from "./estacion-form";
+import { button, buttonLight, input } from "./styles";
 
 type Info = {
   connected: boolean;
@@ -12,13 +14,6 @@ type Info = {
 };
 type Delivery = { method: string | null; phoneEnding: string | null };
 type Step = "login" | "code" | "camera" | "done";
-
-const input =
-  "w-full border border-slate-300 dark:border-edge-strong dark:bg-muted rounded-lg px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-blue-500";
-const button =
-  "px-4 py-2 rounded-lg text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50";
-const buttonLight =
-  "px-4 py-2 rounded-lg text-sm font-semibold border border-slate-300 dark:border-edge-strong text-slate-700 dark:text-foreground-soft hover:bg-slate-50 dark:hover:bg-muted disabled:opacity-50";
 
 const describeDelivery = ({ method, phoneEnding }: Delivery) => {
   if (method === "push") return "Blink envió un aviso a la app Blink. Pide el código por WhatsApp para seguir aquí.";
@@ -102,7 +97,7 @@ export default function CamaraClient() {
 
   return (
     <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
-      <h1 className="text-2xl font-bold text-slate-800 dark:text-foreground">Cámara del hangar</h1>
+      <h1 className="text-2xl font-bold text-slate-800 dark:text-foreground">Cámara y estación del hangar</h1>
 
       <HangarCam refreshKey={refreshKey} />
 
@@ -180,6 +175,8 @@ export default function CamaraClient() {
         <p role="status" className="text-sm empty:hidden">{busy}</p>
         {error && <p role="alert" className="text-sm font-medium text-red-700 dark:text-red-400">{error}</p>}
       </section>
+
+      <EstacionForm onChange={() => setRefreshKey((k) => k + 1)} />
     </main>
   );
 }
