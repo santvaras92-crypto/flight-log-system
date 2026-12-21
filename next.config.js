@@ -1,6 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   experimental: {
+    // instrumentation.ts: foto de la cámara del hangar cada 30 min
+    instrumentationHook: true,
     serverActions: {
       bodySizeLimit: '10mb',
     },

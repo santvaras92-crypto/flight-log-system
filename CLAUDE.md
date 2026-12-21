@@ -56,6 +56,8 @@ There is no test suite. To check a change, type-check and build, run a script ag
 
 **Engine and GPS data**: `lib/jpi-decoder.ts` decodes JPI engine-monitor files into `EngineMonitorFlight`/`EngineMonitorReading`. `lib/engine-flight-matcher.ts` links them to `Flight` rows (manual relink/rematch via `/api/admin/*`). `lib/kml-parser.ts` and `lib/gps-calibration.ts` handle tracks.
 
+**Hangar camera** (`lib/hangar-cam.ts`, `lib/blink-client.ts`): one sky photo of Curacaví every 30 min (06:00–21:30 Chile), shown on both dashboards. `instrumentation.ts` starts the in-process scheduler only on Railway production. Uses Blink's **unofficial** API; the admin connects the account at `/admin/camara`, the password is never stored and the session is kept encrypted in `AppCache` (`hangar-cam:*`).
+
 **Compliance auditor** (`lib/compliance-auditor.ts`, `lib/aircraft-profile.ts`): scans the FAA Federal Register for ADs, Lycoming Service Bulletins, and optionally DGAC, then uses GPT-4o to decide serial-level applicability against `AIRCRAFT_PROFILE` and the document-backed `KNOWN_FACTS`. Results are upserted into `ComplianceDirective`/`ComplianceEvent`. An anti-hallucination guard means the LLM may only return directive/SB numbers that exist in the fetched source. Keep that invariant when changing prompts. Only add to `KNOWN_FACTS` from verified documents.
 
 **Other lib modules**: `uf-service.ts` (Chilean UF index), `hobbs-predictor.ts`, `generate-*-pdf.ts` / `generate-complete-excel-backup.ts` (exports and the monthly emailed backup), `r2-storage.ts` (R2 used only when all `R2_*` env vars exist; uploads are also saved locally). `AppCache` is a key→JSON table used to cache external data (Brent, CPI, engine price, etc.) and user overrides.

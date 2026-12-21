@@ -4,6 +4,7 @@ import React, { useState, useMemo, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { formatFecha, parseLocalDate, getDateYear } from "../../../../lib/date-utils";
 import { Icon } from "../../../components/Icon";
+import HangarCam from "../../../components/HangarCam";
 
 const PilotEngineDetail = dynamic(() => import("./PilotEngineDetail"), {
   ssr: false,
@@ -731,6 +732,8 @@ export default function PilotDashboardClient({ data, viewingAsAdmin = false }: {
           </a>
         </div>
       )}
+
+      <HangarCam />
 
       {/* Overview Cards - Same style as admin */}
       <div className="grid grid-cols-2 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6">
