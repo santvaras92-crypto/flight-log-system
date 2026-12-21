@@ -14,6 +14,7 @@ const OAUTH_BASE = 'https://api.oauth.blink.com';
 const AUTHORIZE_URL = `${OAUTH_BASE}/oauth/v2/authorize`;
 const SIGNIN_URL = `${OAUTH_BASE}/oauth/v2/signin`;
 const VERIFY_URL = `${OAUTH_BASE}/oauth/v2/2fa/verify`;
+const RESEND_URL = `${OAUTH_BASE}/oauth/v2/2fa/resend`;
 const TOKEN_URL = `${OAUTH_BASE}/oauth/token`;
 const TIER_URL = 'https://rest-prod.immedia-semi.com/api/v1/users/tier_info';
 const REDIRECT_URI = 'immedia-blink://applinks.blink.com/signin/callback';
@@ -54,7 +55,11 @@ export type BlinkPendingLogin = {
   csrf: string;
   verifier: string;
   hardwareId: string;
+  delivery: BlinkCodeDelivery;
 };
+
+/** Cómo envió Blink el código (sms, whatsapp, voice, email, push…) y a qué número. */
+export type BlinkCodeDelivery = { method: string | null; phoneEnding: string | null };
 
 type Cookies = Record<string, string>;
 
@@ -167,15 +172,38 @@ export async function startLogin(
     body: form({ username: email, password, 'csrf-token': csrf }),
   });
 
-  const pending: BlinkPendingLogin = { cookies, csrf, verifier, hardwareId };
+  const body = await signin.json().catch(() => ({}));
+  const pending: BlinkPendingLogin = { cookies, csrf, verifier, hardwareId, delivery: parseDelivery(body) };
   if (signin.status === 412) return { pending };
-  if (signin.status === 202) {
-    const body = await signin.json().catch(() => ({}));
-    if (body.tsv_state || body.tsv_methods || body.next_time_in_secs) return { pending };
-  }
+  if (signin.status === 202 && (body.tsv_state || body.tsv_methods || body.next_time_in_secs)) return { pending };
   if (isRedirect(signin.status)) return { session: await finishLogin(pending) };
   if (signin.status === 429) throw new BlinkError('Blink pide esperar antes de volver a intentar');
   throw new BlinkAuthError('Blink rechazó el correo o la clave');
+}
+
+function parseDelivery(body: any): BlinkCodeDelivery {
+  const digits = String(body?.phone ?? '').replace(/\D/g, '');
+  return { method: body?.tsv_state ? String(body.tsv_state) : null, phoneEnding: digits.slice(-2) || null };
+}
+
+/** Pide otro código, por WhatsApp (sirve en roaming) o por el medio habitual de la cuenta. */
+export async function resendCode(pending: BlinkPendingLogin, whatsapp: boolean): Promise<BlinkPendingLogin> {
+  const res = await oauthFetch(RESEND_URL, pending.cookies, {
+    method: 'POST',
+    headers: FORM_HEADERS,
+    body: form({ 'csrf-token': pending.csrf, ...(whatsapp ? { tsv_method: 'whatsapp' } : {}) }),
+  });
+  const body = await res.json().catch(() => ({}));
+  // 412 es la respuesta normal: "código enviado, falta verificar".
+  if (res.status === 412) return { ...pending, delivery: parseDelivery(body) };
+  if (res.status === 429) {
+    const secs = Number(body.next_time_in_secs);
+    throw new BlinkError(secs > 0 ? `Blink pide esperar ${Math.ceil(secs)} segundos para otro código` : 'Blink pide esperar antes de enviar otro código');
+  }
+  if (whatsapp && /whatsapp|method/.test(String(body.error_cause ?? ''))) {
+    throw new BlinkError('Blink no pudo enviar el código por WhatsApp a ese número');
+  }
+  throw new BlinkError('Blink no pudo enviar otro código; empieza de nuevo');
 }
 
 /** Paso 2 del login: código de verificación que Blink envía por SMS o correo. */
@@ -183,7 +211,12 @@ export async function completeLogin(pending: BlinkPendingLogin, code: string): P
   const res = await oauthFetch(VERIFY_URL, pending.cookies, {
     method: 'POST',
     headers: FORM_HEADERS,
-    body: form({ '2fa_code': code, 'csrf-token': pending.csrf, remember_me: 'false' }),
+    body: form({
+      '2fa_code': code,
+      'csrf-token': pending.csrf,
+      remember_me: 'false',
+      ...(pending.delivery.method ? { tsv_state: pending.delivery.method } : {}),
+    }),
   });
   const body = res.status === 201 ? await res.json().catch(() => ({})) : {};
   if (body.status !== 'auth-completed') throw new BlinkAuthError('Código de verificación incorrecto o vencido');
