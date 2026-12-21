@@ -10,6 +10,7 @@ type Info = {
   error: string | null;
   needsLogin: boolean;
 };
+type Delivery = { method: string | null; phoneEnding: string | null };
 type Step = "login" | "code" | "camera" | "done";
 
 const input =
@@ -19,6 +20,14 @@ const button =
 const buttonLight =
   "px-4 py-2 rounded-lg text-sm font-semibold border border-slate-300 dark:border-edge-strong text-slate-700 dark:text-foreground-soft hover:bg-slate-50 dark:hover:bg-muted disabled:opacity-50";
 
+const describeDelivery = ({ method, phoneEnding }: Delivery) => {
+  if (method === "push") return "Blink envió un aviso a la app Blink. Pide el código por WhatsApp para seguir aquí.";
+  if (method === "email") return "Blink envió el código al correo de la cuenta.";
+  if (method === "totp") return "Usa el código de tu app de autenticación.";
+  const how = { whatsapp: "por WhatsApp", voice: "por llamada", sms: "por SMS" }[method ?? ""] ?? "";
+  return `Blink envió el código ${how} ${phoneEnding ? `al número terminado en ${phoneEnding}` : "al teléfono de la cuenta"}.`.replace("  ", " ");
+};
+
 export default function CamaraClient() {
   const [info, setInfo] = useState<Info | null>(null);
   const [step, setStep] = useState<Step>("login");
@@ -26,6 +35,7 @@ export default function CamaraClient() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
+  const [delivery, setDelivery] = useState<Delivery | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -72,6 +82,7 @@ export default function CamaraClient() {
     setPassword("");
     setCode("");
     setCameras(data.cameras ?? []);
+    setDelivery(data.delivery ?? null);
     setStep(data.step);
     if (data.step === "done") await capture();
   };
@@ -137,12 +148,16 @@ export default function CamaraClient() {
             )}
             {step === "code" && (
               <>
+                {delivery && <p>{describeDelivery(delivery)}</p>}
                 <label className="block space-y-1">
                   <span className="text-sm font-medium">Código de verificación que envió Blink</span>
                   <input className={input} inputMode="numeric" autoComplete="one-time-code" required value={code} onChange={(e) => setCode(e.target.value)} />
                 </label>
                 <div className="flex flex-wrap gap-3">
                   <button className={button} disabled={!!busy}>Verificar</button>
+                  <button type="button" className={buttonLight} disabled={!!busy} onClick={() => advance({ action: "resend", whatsapp: true }, "Pidiendo el código por WhatsApp…")}>
+                    Enviar código por WhatsApp
+                  </button>
                   <button type="button" className={buttonLight} disabled={!!busy} onClick={() => setStep("login")}>Empezar de nuevo</button>
                 </div>
               </>

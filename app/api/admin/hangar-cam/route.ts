@@ -4,6 +4,7 @@ import {
   BlinkError,
   completeLogin,
   listCameras,
+  resendCode,
   startLogin,
   type BlinkCamera,
   type BlinkPendingLogin,
@@ -53,7 +54,13 @@ export async function POST(req: NextRequest) {
         const result = await startLogin(String(body.email).trim(), String(body.password));
         if ('session' in result) return NextResponse.json(await afterLogin(result.session));
         g.__hangarCamDraft = { expires: Date.now() + DRAFT_MS, pending: result.pending };
-        return NextResponse.json({ step: 'code' });
+        return NextResponse.json({ step: 'code', delivery: result.pending.delivery });
+      }
+      case 'resend': {
+        if (!draft?.pending) return expired();
+        const pending = await resendCode(draft.pending, body.whatsapp === true);
+        g.__hangarCamDraft = { expires: Date.now() + DRAFT_MS, pending };
+        return NextResponse.json({ step: 'code', delivery: pending.delivery });
       }
       case 'code': {
         if (!draft?.pending) return expired();
