@@ -5,6 +5,7 @@ import { useTheme } from "next-themes";
 import { Chart, LineController, LineElement, PointElement, LinearScale, Title, CategoryScale, BarController, BarElement, Legend, Tooltip, Filler, DoughnutController, ArcElement } from "chart.js";
 import { formatFecha, parseLocalDate, toDateString, getDateYear } from "../../../../lib/date-utils";
 import ImagePreviewModal from "../../../components/ImagePreviewModal";
+import HangarCam from "../../../components/HangarCam";
 import { Icon, type IconName } from "../../../components/Icon";
 import { registerOverhaul } from "../../../actions/register-overhaul";
 import { registrarCambioComponente } from "../../../actions/registrar-cambio-componente";
@@ -1188,6 +1189,7 @@ export default function DashboardClient({ initialData, overviewMetrics, paginati
 
       {tab === "overview" && overviewMetrics && cardOrder.length > 0 && (
         <div className="space-y-6">
+          <HangarCam showSettings />
           <div ref={gridRef} id="overview-grid" className="grid grid-cols-2 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6">
             {cardOrder.map(cardId => overviewCards[cardId] ? renderCard(cardId, overviewCards[cardId]) : null)}
           </div>
