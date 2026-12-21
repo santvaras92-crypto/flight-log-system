@@ -62,7 +62,7 @@ export default function EstacionForm({ onChange }: { onChange: () => void }) {
       {info?.stationName && (
         <>
           <p>
-            Conectada a <strong>{info.stationName}</strong>. El viento, la temperatura y la lluvia aparecen junto a la foto.
+            Conectada a <strong>{info.stationName}</strong>. El viento, el QNH, la temperatura y la lluvia aparecen junto a la foto.
           </p>
           {info.error && <p className="text-amber-700 dark:text-amber-300">Última consulta: {info.error}.</p>}
           <button className={buttonLight} disabled={busy} onClick={() => send({ action: "disconnect" })}>

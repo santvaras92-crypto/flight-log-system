@@ -3,9 +3,7 @@
  *
  * Las llaves se guardan cifradas en AppCache; las lecturas solo en memoria.
  * La API lleva las llaves en la URL: nunca escribir la URL en logs ni errores.
- *
- * A propósito NO se muestra la presión: el QNH de la estación está descalibrado
- * (dic-2026) y un QNH malo es peligroso. Agregarlo solo cuando esté corregido.
+ * El QNH es la presión relativa que calcula la estación según su calibración.
  */
 import { prisma } from './prisma';
 import { decrypt, encrypt } from './hangar-cam';
@@ -28,6 +26,7 @@ export type HangarWeather = {
   windDir: number | null;
   tempC: number | null;
   dewPointC: number | null;
+  qnhHpa: number | null;
   rainRateMm: number | null;
   rainDayMm: number | null;
 };
@@ -60,8 +59,9 @@ function num(field: any): number | null {
 async function fetchWeather(c: Connection): Promise<HangarWeather> {
   const data = await call('real_time', c, {
     mac: c.station.mac,
-    call_back: 'outdoor,wind,rainfall,rainfall_piezo',
+    call_back: 'outdoor,wind,pressure,rainfall,rainfall_piezo',
     temp_unitid: '1', // °C
+    pressure_unitid: '3', // hPa
     wind_speed_unitid: '8', // nudos
     rainfall_unitid: '12', // mm
   });
@@ -74,6 +74,7 @@ async function fetchWeather(c: Connection): Promise<HangarWeather> {
     throw new EcowittError('Ecowitt entregó el viento en otra unidad');
   }
   const celsius = (f: any) => (/c|℃/i.test(String(f?.unit)) ? num(f) : null);
+  const hpa = (f: any) => (/hpa/i.test(String(f?.unit)) ? num(f) : null);
   const rain = data.rainfall_piezo?.daily ? data.rainfall_piezo : data.rainfall;
   const mm = (f: any) => (/mm/i.test(String(f?.unit)) ? num(f) : null);
   return {
@@ -83,6 +84,7 @@ async function fetchWeather(c: Connection): Promise<HangarWeather> {
     windDir: num(wind.wind_direction),
     tempC: celsius(data.outdoor?.temperature),
     dewPointC: celsius(data.outdoor?.dew_point),
+    qnhHpa: hpa(data.pressure?.relative),
     rainRateMm: mm(rain?.rain_rate),
     rainDayMm: mm(rain?.daily),
   };

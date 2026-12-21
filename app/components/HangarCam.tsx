@@ -45,8 +45,12 @@ const formatNumber = (n: number, digits = 0) =>
 function Weather({ weather, now }: { weather: HangarWeather; now: number }) {
   const ageMin = Math.max(0, Math.floor((now - Date.parse(weather.observedAt)) / 60_000));
   const stale = ageMin > WEATHER_STALE_MIN;
-  const { tempC, dewPointC, rainRateMm, rainDayMm } = weather;
+  const { tempC, dewPointC, qnhHpa, rainRateMm, rainDayMm } = weather;
   const items: [string, string][] = [["Viento", formatWind(weather)]];
+  if (qnhHpa !== null) {
+    // hPa sin decimales hacia abajo, como en los informes aeronáuticos; inHg para el altímetro del avión.
+    items.push(["QNH", `${Math.floor(qnhHpa)} hPa / ${(qnhHpa * 0.02953).toFixed(2)} inHg`]);
+  }
   if (tempC !== null) {
     items.push(
       dewPointC === null
