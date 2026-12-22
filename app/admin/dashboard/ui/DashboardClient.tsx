@@ -7164,17 +7164,15 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
     const effectiveOverhaulCLP = Math.max(ipcOverhaulCLP, marketReplacementCLP);
     const overhaulSource: 'ipc' | 'market' = marketReplacementCLP >= ipcOverhaulCLP ? 'market' : 'ipc';
 
-    // ── ENGINE USD PRICE TREND — calibrated from 4 real anchors, same P/N (O-320-D2J
-    // factory rebuilt, exchange/FOB list):
+    // ── ENGINE USD PRICE TREND — planning rate set by the owner (22-dic-2026): 6.5%/yr.
+    // Real anchors, same P/N (O-320-D2J factory rebuilt, exchange/FOB list):
     //   Aug 2020  Penn Yan Aero               USD 30,516
     //   Dec 2021  Eagle Copters Nº1475-2021    USD 37,556
     //   Mar 2026  airpowerinc.com (scrape)     USD 47,415
     //   Sep 2026  airpowerinc.com (manual)     USD 51,168
-    // Log-linear regression → ~+7.9%/yr in USD — more than double US CPI. GA engine
-    // prices did NOT revert to CPI after the 2020-21 shock (2021→2026 tranche alone
-    // runs ~+7-8%/yr). Indicative (n=4), not statistical — but far better than
-    // assuming a Lycoming tracks Chilean IPC.
-    const ENGINE_USD_TREND = 0.079;
+    // The log-linear fit over all 4 gives ~+7.9%/yr, but it includes the 2020-21 shock;
+    // from Dec 2021 on the pace is ~6.3-6.7%/yr. Indicative (n=4), not statistical.
+    const ENGINE_USD_TREND = 0.065;
 
     // Years to overhaul: use annual tach rate for consistency
     // When user overrides horasAnuales, derive tachPerYear from the override
@@ -7204,7 +7202,7 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
     const interestEarned = projectedFunds - currentFunds;
 
     // Overhaul cost at TBO — component-based projection:
-    //   · Engine FOB (CLP via current FX): grows at ENGINE_USD_TREND (+7.9%/yr USD)
+    //   · Engine FOB (CLP via current FX): grows at ENGINE_USD_TREND (USD)
     //   · Everything else (COMEX, IVA, labor / or the whole IPC baseline when it
     //     governs): grows at Chilean forward inflation as before.
     // FX is kept at spot — projecting USD/CLP 7 years out adds noise, not signal.
@@ -7327,7 +7325,7 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
 
     // ===== OVERHAUL FUNDING TRAJECTORY (Cost Model Detail chart) =====
     // Monthly series from today to TBO:
-    //   cost(t)        = engine FOB share × (1+7.9%)^t + rest × (1+IPC)^t
+    //   cost(t)        = engine FOB share × (1+ENGINE_USD_TREND)^t + rest × (1+IPC)^t
     //   fundsPlan(t)   = current funds compounding + PMT annuity (sinking-fund plan)
     //   fundsNoPmt(t)  = current funds compounding only (no further contributions)
     const trajMonths = Math.min(Math.max(1, Math.ceil(monthsToOverhaul)), 240);
@@ -7362,7 +7360,9 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
     const eaSlope = eaX.reduce((s, v, i) => s + (v - eaXm) * (eaY[i] - eaYm), 0) / eaX.reduce((s, v) => s + (v - eaXm) ** 2, 0);
     const engineFit = { slope: eaSlope, intercept: eaYm - eaSlope * eaXm }; // usd(t) = exp(intercept + slope·t)
     const engineTboYear = tboDate.getFullYear() + tboDate.getMonth() / 12;
-    const engineUsdAtTBO = Math.exp(engineFit.intercept + engineFit.slope * engineTboYear);
+    // Projection uses the model rate from today's market price, same as the overhaul cost.
+    const engineNowYear = new Date().getFullYear() + new Date().getMonth() / 12;
+    const engineUsdAtTBO = engineMarketPriceUSD * Math.pow(1 + ENGINE_USD_TREND, yearsToOverhaul);
 
     // Breakdowns for charts
     const fixedBreakdown = [
@@ -7403,7 +7403,7 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
       inflatedOverhaulCost, inflationIncrease, projectedGap, projectedMonthlyTarget,
       fvAnnuity, monthsToOverhaul, totalAtTBO,
       fundingTrajectory, costCagrPct, tboDate,
-      engineAnchors, engineFit, engineTboYear, engineUsdAtTBO,
+      engineAnchors, engineFit, engineTboYear, engineUsdAtTBO, engineNowYear, engineUsdTrend: ENGINE_USD_TREND,
       motorTodayCLP, laborTodayCLP,
       ipcMotorFobTodayCLP, ipcMotorComexTodayCLP, ipcMotorIvaTodayCLP,
       // Market replacement (live engine price + internación)
@@ -8230,7 +8230,7 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
           <div className="border border-slate-200 dark:border-edge rounded-lg p-3">
             <p className="text-[9px] text-slate-400 dark:text-faint uppercase tracking-wider font-semibold mb-2 flex items-center gap-1.5">
               <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" /></svg>
-              At TBO · {interestRate}% int · engine +7.9%/yr USD · rest {clForwardInflation}% IPC/yr
+              At TBO · {interestRate}% int · engine +{(computed.engineUsdTrend * 100).toFixed(1)}%/yr USD · rest {clForwardInflation}% IPC/yr
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="text-center">
@@ -8469,7 +8469,7 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
                   );
                 })()}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1 text-[9px]">
-                  <span className="flex items-center gap-1"><span className="inline-block w-3 h-0.5 bg-red-500 rounded" /> <span className="text-slate-500 dark:text-muted-foreground">Cost projection (engine +7.9%/yr USD · rest +{clForwardInflation}% IPC)</span></span>
+                  <span className="flex items-center gap-1"><span className="inline-block w-3 h-0.5 bg-red-500 rounded" /> <span className="text-slate-500 dark:text-muted-foreground">Cost projection (engine +{(computed.engineUsdTrend * 100).toFixed(1)}%/yr USD · rest +{clForwardInflation}% IPC)</span></span>
                   <span className="flex items-center gap-1"><span className="inline-block w-3 h-0.5 bg-emerald-500 rounded" /> <span className="text-slate-500 dark:text-muted-foreground">Funds @ PMT plan (${formatCurrency(Math.round(computed.projectedMonthlyTarget))}/mo · {interestRate}% int)</span></span>
                   <span className="flex items-center gap-1"><span className="inline-block w-3 h-0.5 border-t border-dashed border-slate-400" /> <span className="text-slate-500 dark:text-muted-foreground">Funds w/o further contributions</span></span>
                 </div>
@@ -8487,7 +8487,7 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
                     <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" /></svg>
                     Engine Price Calibration · O-320-D2J factory rebuilt (USD)
                   </p>
-                  <span className="text-[8px] font-mono text-slate-400 dark:text-faint">log-linear fit +{((Math.exp(computed.engineFit.slope) - 1) * 100).toFixed(1)}%/yr · n={computed.engineAnchors.length}</span>
+                  <span className="text-[8px] font-mono text-slate-400 dark:text-faint">model +{(computed.engineUsdTrend * 100).toFixed(1)}%/yr · fit since 2020 +{((Math.exp(computed.engineFit.slope) - 1) * 100).toFixed(1)}%/yr (n={computed.engineAnchors.length})</span>
                 </div>
                 {(() => {
                   const anchors = computed.engineAnchors;
@@ -8503,6 +8503,13 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
                   const seg = (ta: number, tb: number, n: number) => Array.from({ length: n + 1 }, (_, i) => {
                     const t = ta + (i / n) * (tb - ta);
                     return `${i === 0 ? 'M' : 'L'}${x(t).toFixed(1)},${y(usdAt(t)).toFixed(1)}`;
+                  }).join(' ');
+                  // Model projection: today's market price growing at the planning rate
+                  const tNow = computed.engineNowYear;
+                  const projSpan = Math.max(computed.engineTboYear - tNow, 0.01);
+                  const projPath = Array.from({ length: 25 }, (_, i) => {
+                    const v = engineMarketPriceUSD * Math.pow(computed.engineUsdAtTBO / engineMarketPriceUSD, i / 24);
+                    return `${i === 0 ? 'M' : 'L'}${x(tNow + (i / 24) * projSpan).toFixed(1)},${y(v).toFixed(1)}`;
                   }).join(' ');
                   const yearTicks: number[] = [];
                   for (let yr = 2020; yr <= t1; yr += 2) yearTicks.push(yr);
@@ -8521,9 +8528,9 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
                           <text x={x(yr)} y={H - PB + 12} textAnchor="middle" className="fill-slate-400 dark:fill-slate-400" fontSize={8} fontFamily="monospace">{yr}</text>
                         </g>
                       ))}
-                      {/* fitted line: solid across anchors, dashed extrapolation to TBO */}
+                      {/* fitted line: solid across anchors, dashed = model projection to TBO */}
                       <path d={seg(anchors[0].t, lastAnchorT, 24)} fill="none" className="stroke-blue-500" strokeWidth={1.5} />
-                      <path d={seg(lastAnchorT, computed.engineTboYear, 24)} fill="none" className="stroke-blue-400" strokeWidth={1.5} strokeDasharray="4 3" />
+                      <path d={projPath} fill="none" className="stroke-blue-400" strokeWidth={1.5} strokeDasharray="4 3" />
                       {/* anchors */}
                       {anchors.map((a, i) => (
                         <g key={i}>
@@ -8540,7 +8547,7 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
                 })()}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1 text-[9px]">
                   <span className="flex items-center gap-1"><span className="inline-block w-2 h-2 rounded-full bg-blue-600 dark:bg-blue-400" /> <span className="text-slate-500 dark:text-muted-foreground">Real anchors: Penn Yan '20 · Eagle '21 · Air Power mar/sep '26</span></span>
-                  <span className="flex items-center gap-1"><span className="inline-block w-3 h-0.5 border-t border-dashed border-blue-400" /> <span className="text-slate-500 dark:text-muted-foreground">Extrapolation to TBO (indicative, n=4 — annual re-anchor planned)</span></span>
+                  <span className="flex items-center gap-1"><span className="inline-block w-3 h-0.5 border-t border-dashed border-blue-400" /> <span className="text-slate-500 dark:text-muted-foreground">Model projection to TBO at +{(computed.engineUsdTrend * 100).toFixed(1)}%/yr (indicative — annual re-anchor planned)</span></span>
                 </div>
               </div>
             </div>
