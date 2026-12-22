@@ -15,6 +15,7 @@ import { guardarDirectiva, eliminarDirectiva } from "../../../actions/gestionar-
 import { runAuditNow } from "../../../actions/run-audit";
 import { updateFuelLog } from "../../../actions/update-fuel-log";
 import dynamic from "next/dynamic";
+import { engineAnnualRate, enginePricePoints, fitLogLinear, type EnginePriceReading } from '@/lib/engine-price-trend';
 // Engine analysis (Chart.js + annotation plugin, ~1.3k lines) only loads when its tab opens
 const EngineAnalysis = dynamic(() => import("./EngineAnalysis"), {
   ssr: false,
@@ -7075,11 +7076,14 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
 
   // Auto-populate engine market price from airpowerinc.com (RENPL-RT8164 O-320-D2J)
   const [enginePriceSource, setEnginePriceSource] = useState<string | null>(null);
+  // Stored quarterly readings of that price: they set the engine growth rate
+  const [enginePriceReadings, setEnginePriceReadings] = useState<EnginePriceReading[]>([]);
   useEffect(() => {
     fetch('/api/engine-price')
       .then(res => res.ok ? res.json() : null)
       .then(data => {
         if (!data) return;
+        if (Array.isArray(data.readings)) setEnginePriceReadings(data.readings);
         if (data.price > 0) {
           // Don't overwrite a user override.
           if (!engineMarketPriceOverride) {
@@ -7164,15 +7168,9 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
     const effectiveOverhaulCLP = Math.max(ipcOverhaulCLP, marketReplacementCLP);
     const overhaulSource: 'ipc' | 'market' = marketReplacementCLP >= ipcOverhaulCLP ? 'market' : 'ipc';
 
-    // ── ENGINE USD PRICE TREND — planning rate set by the owner (22-dic-2026): 6.5%/yr.
-    // Real anchors, same P/N (O-320-D2J factory rebuilt, exchange/FOB list):
-    //   Aug 2020  Penn Yan Aero               USD 30,516
-    //   Dec 2021  Eagle Copters Nº1475-2021    USD 37,556
-    //   Mar 2026  airpowerinc.com (scrape)     USD 47,415
-    //   Sep 2026  airpowerinc.com (manual)     USD 51,168
-    // The log-linear fit over all 4 gives ~+7.9%/yr, but it includes the 2020-21 shock;
-    // from Dec 2021 on the pace is ~6.3-6.7%/yr. Indicative (n=4), not statistical.
-    const ENGINE_USD_TREND = 0.065;
+    // ── ENGINE USD PRICE TREND — 6.5%/yr (owner, 22-dic-2026) until the first quarterly
+    // reading; from then on, the fit of the real prices since Dec 2021. Indicative (few points).
+    const ENGINE_USD_TREND = engineAnnualRate(enginePriceReadings);
 
     // Years to overhaul: use annual tach rate for consistency
     // When user overrides horasAnuales, derive tachPerYear from the override
@@ -7347,18 +7345,8 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
     const tboDate = new Date(Date.now() + yearsToOverhaul * 365.25 * 86400000);
 
     // ===== ENGINE USD PRICE CALIBRATION (anchors + log-linear fit) =====
-    const engineAnchors = [
-      { t: 2020.58, usd: 30516, label: 'Penn Yan · Aug 2020' },
-      { t: 2021.92, usd: 37556, label: 'Eagle Nº1475 · Dec 2021' },
-      { t: 2026.17, usd: 47415, label: 'Air Power · Mar 2026' },
-      { t: 2026.67, usd: 51168, label: 'Air Power · Sep 2026' },
-    ];
-    const eaX = engineAnchors.map(a => a.t);
-    const eaY = engineAnchors.map(a => Math.log(a.usd));
-    const eaXm = eaX.reduce((s, v) => s + v, 0) / eaX.length;
-    const eaYm = eaY.reduce((s, v) => s + v, 0) / eaY.length;
-    const eaSlope = eaX.reduce((s, v, i) => s + (v - eaXm) * (eaY[i] - eaYm), 0) / eaX.reduce((s, v) => s + (v - eaXm) ** 2, 0);
-    const engineFit = { slope: eaSlope, intercept: eaYm - eaSlope * eaXm }; // usd(t) = exp(intercept + slope·t)
+    const engineAnchors = enginePricePoints(enginePriceReadings);
+    const engineFit = fitLogLinear(engineAnchors); // usd(t) = exp(intercept + slope·t)
     const engineTboYear = tboDate.getFullYear() + tboDate.getMonth() / 12;
     // Projection uses the model rate from today's market price, same as the overhaul cost.
     const engineNowYear = new Date().getFullYear() + new Date().getMonth() / 12;
@@ -7416,7 +7404,7 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
       // H/T ratio used
       htRatio, maintInterval, tachPerYear,
     };
-  }, [usdRate, ufRate, avgasLiterCLP, aceiteLiterCLP, toaCLP, seguroUSD, cambioAceiteCLP, revision100CLP, overhaulCLP, overhaulCycleHrs, seguroAnual, hangarAnual, toaPatentesAnual, contingenciasAnual, impuestoContadorAnual, limpiezaAnual, recaudado, valorHoraCLP, interestRate, clForwardInflation, fuelTrendRate, overviewMetrics, overhaulMotorCLP, overhaulLaborCLP, clInflationPct, engineMarketPriceUSD, components, horasAnuales, horasPropietario, extenderTboCalendario, replacementParts, helicePrvCLP, partidaPrvCLP, alternadorPrvCLP]);
+  }, [usdRate, ufRate, avgasLiterCLP, aceiteLiterCLP, toaCLP, seguroUSD, cambioAceiteCLP, revision100CLP, overhaulCLP, overhaulCycleHrs, seguroAnual, hangarAnual, toaPatentesAnual, contingenciasAnual, impuestoContadorAnual, limpiezaAnual, recaudado, valorHoraCLP, interestRate, clForwardInflation, fuelTrendRate, overviewMetrics, overhaulMotorCLP, overhaulLaborCLP, clInflationPct, engineMarketPriceUSD, components, horasAnuales, horasPropietario, extenderTboCalendario, replacementParts, helicePrvCLP, partidaPrvCLP, alternadorPrvCLP, enginePriceReadings]);
 
   // Actual data from flights (yearly hours)
   const yearlyHours = useMemo(() => {
@@ -8536,7 +8524,10 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
                         <g key={i}>
                           <circle cx={x(a.t)} cy={y(a.usd)} r={3.5} className="fill-blue-600 dark:fill-blue-400" />
                           <title>{a.label} · ${a.usd.toLocaleString()}</title>
-                          <text x={x(a.t)} y={y(a.usd) - 7} textAnchor="middle" className="fill-slate-500 dark:fill-slate-400" fontSize={8} fontFamily="monospace">${(a.usd / 1000).toFixed(1)}k</text>
+                          {/* label only if the next point leaves room for it */}
+                          {(i === anchors.length - 1 || x(anchors[i + 1].t) - x(a.t) > 32) && (
+                            <text x={x(a.t)} y={y(a.usd) - 7} textAnchor="middle" className="fill-slate-500 dark:fill-slate-400" fontSize={8} fontFamily="monospace">${(a.usd / 1000).toFixed(1)}k</text>
+                          )}
                         </g>
                       ))}
                       {/* TBO projection marker */}
@@ -8546,9 +8537,14 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
                   );
                 })()}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1 text-[9px]">
-                  <span className="flex items-center gap-1"><span className="inline-block w-2 h-2 rounded-full bg-blue-600 dark:bg-blue-400" /> <span className="text-slate-500 dark:text-muted-foreground">Real anchors: Penn Yan '20 · Eagle '21 · Air Power mar/sep '26</span></span>
-                  <span className="flex items-center gap-1"><span className="inline-block w-3 h-0.5 border-t border-dashed border-blue-400" /> <span className="text-slate-500 dark:text-muted-foreground">Model projection to TBO at +{(computed.engineUsdTrend * 100).toFixed(1)}%/yr (indicative — annual re-anchor planned)</span></span>
+                  <span className="flex items-center gap-1"><span className="inline-block w-2 h-2 rounded-full bg-blue-600 dark:bg-blue-400" /> <span className="text-slate-500 dark:text-muted-foreground">Real prices: Penn Yan '20 · Eagle '21 · Air Power '26{enginePriceReadings.length > 0 ? ' on' : ''}</span></span>
+                  <span className="flex items-center gap-1"><span className="inline-block w-3 h-0.5 border-t border-dashed border-blue-400" /> <span className="text-slate-500 dark:text-muted-foreground">Model projection to TBO at +{(computed.engineUsdTrend * 100).toFixed(1)}%/yr (indicative)</span></span>
                 </div>
+                <p className="text-[9px] text-slate-400 dark:text-faint mt-1">
+                  {enginePriceReadings.length > 0
+                    ? `Tasa automática: ajuste de los precios reales desde dic 2021. Última lectura: ${enginePriceReadings[enginePriceReadings.length - 1].date.split('-').reverse().join('-')}, USD ${formatCurrency(enginePriceReadings[enginePriceReadings.length - 1].usd)}. Se actualiza cada 3 meses.`
+                    : 'Tasa fijada en 6,5 %. Desde la primera lectura trimestral del precio en Air Power se recalcula sola con los precios reales desde dic 2021.'}
+                </p>
               </div>
             </div>
           )}
