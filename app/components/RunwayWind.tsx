@@ -1,19 +1,20 @@
 /**
- * Pista 11/29 de Curacaví (SCCV) con el viento descompuesto, dibujada con el
- * norte arriba: la 11 a la izquierda, la 29 a la derecha.
+ * Pista 11/29 de Curacaví (SCCV) con el viento descompuesto, dibujada como se ve
+ * en la foto de la cámara (mira al suroeste): la 29 a la izquierda, la 11 a la
+ * derecha y el sur arriba.
  *
  * Dimensiones y superficie: AIP Chile, VAC SCCV (AMDT 63). El AIP no publica el
- * rumbo exacto: 109° verdadero está medido sobre el plano de esa misma carta.
+ * rumbo exacto: 109°/289° verdadero está medido sobre el plano de esa misma carta.
  */
-const RWY_11_TRUE = 109;
+const RWY_29_TRUE = 289;
 
 /** Componentes del viento en el dibujo: `along` > 0 sopla hacia la derecha, `across` > 0 hacia abajo. */
 export function runwayWind(windKt: number, windDir: number) {
-  const angle = ((windDir + 180 - RWY_11_TRUE) * Math.PI) / 180;
+  const angle = ((windDir + 180 - RWY_29_TRUE) * Math.PI) / 180;
   const along = Math.round(windKt * Math.cos(angle)) || 0;
   const across = Math.round(windKt * Math.sin(angle)) || 0;
-  // El viento hacia la derecha (oeste a este) es de frente para la 29.
-  const headwind = along > 0 ? "29" : along < 0 ? "11" : null;
+  // El viento hacia la derecha (este a oeste) es de frente para la 11.
+  const headwind = along > 0 ? "11" : along < 0 ? "29" : null;
   return { along, across, headwind };
 }
 
@@ -50,7 +51,7 @@ export default function RunwayWind({ windKt, windDir }: { windKt: number; windDi
   const label = [
     "Pista 11/29, asfalto, 800 por 18 metros",
     headwind ? `viento de frente para la ${headwind}: ${Math.abs(along)} nudos` : "sin viento de frente",
-    `viento cruzado ${across === 0 ? "nulo" : `desde el ${across > 0 ? "norte" : "sur"}: ${Math.abs(across)} nudos`}`,
+    `viento cruzado ${across === 0 ? "nulo" : `desde el ${across > 0 ? "sur" : "norte"}: ${Math.abs(across)} nudos`}`,
   ].join(", ");
 
   return (
@@ -61,12 +62,12 @@ export default function RunwayWind({ windKt, windDir }: { windKt: number; windDi
         {along === 0 && across === 0 && <span className="text-sm text-slate-500 dark:text-muted-foreground">Sin viento en la pista</span>}
       </div>
       <div className="flex items-center gap-2">
-        {number("11")}
+        {number("29")}
         <div className="flex-1 h-9 flex items-center justify-center gap-3 bg-slate-500 dark:bg-slate-600 text-white text-sm font-semibold">
           800 x 18 m
           <span className="px-2 py-0.5 rounded bg-slate-800 text-xs">ASPH</span>
         </div>
-        {number("29")}
+        {number("11")}
       </div>
     </div>
   );
