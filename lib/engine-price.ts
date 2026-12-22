@@ -11,7 +11,6 @@ export interface ScrapedEnginePrice {
   price: number;
   core: number;
   total: number;
-  exact: boolean; // false = price estimated from the total (price + core)
 }
 
 /** Reads the live price. Throws if the page can't be read or has no price. */
@@ -53,7 +52,6 @@ export async function scrapeEnginePrice(): Promise<ScrapedEnginePrice> {
   let price = parsePrice(priceMatchLegacy);
   let core = parsePrice(coreMatchLegacy);
   let total = parsePrice(totalMatchLegacy);
-  const exact = price > 0; // strategies 3 and 4 only estimate the price/core split
 
   // Strategy 3: Extract from JSON-LD structured data as fallback
   if (price === 0) {
@@ -84,7 +82,7 @@ export async function scrapeEnginePrice(): Promise<ScrapedEnginePrice> {
   }
 
   if (!(price > 0)) throw new Error('price not found in page');
-  return { price, core, total, exact };
+  return { price, core, total };
 }
 
 export async function getEnginePriceReadings(): Promise<EnginePriceReading[]> {
@@ -93,12 +91,12 @@ export async function getEnginePriceReadings(): Promise<EnginePriceReading[]> {
 }
 
 /**
- * Reads the live price and stores it as this month's reading (a re-run in the same
- * month replaces it). Only real, exact prices are stored: never a fallback.
+ * Stores a price read on the Air Power page ("Your Price", core not included) as this
+ * month's reading; a second one in the same month replaces it. The price comes from the
+ * caller because Air Power answers 403 to the Railway server.
  */
-export async function recordEnginePriceReading() {
-  const scraped = await scrapeEnginePrice();
-  if (!scraped.exact) throw new Error('only an estimated price was found; not recorded');
+export async function recordEnginePriceReading(usd: number) {
+  if (!(usd > 0)) throw new Error('usd must be a positive number');
 
   const date = new Date().toISOString().slice(0, 10);
   const all = await getEnginePriceReadings();
@@ -106,16 +104,16 @@ export async function recordEnginePriceReading() {
   const lastUsd = previous.length
     ? previous[previous.length - 1].usd
     : ENGINE_PRICE_ANCHORS[ENGINE_PRICE_ANCHORS.length - 1].usd;
-  if (Math.abs(scraped.price / lastUsd - 1) > MAX_JUMP) {
-    throw new Error(`price USD ${scraped.price} is more than ${MAX_JUMP * 100}% away from the last one (USD ${lastUsd}); not recorded`);
+  if (Math.abs(usd / lastUsd - 1) > MAX_JUMP) {
+    throw new Error(`price USD ${usd} is more than ${MAX_JUMP * 100}% away from the last one (USD ${lastUsd}); not recorded`);
   }
 
-  const readings = [...previous, { date, usd: scraped.price }];
+  const readings = [...previous, { date, usd }];
   const value = JSON.stringify(readings);
   await prisma.appCache.upsert({
     where: { key: READINGS_KEY },
     create: { key: READINGS_KEY, value },
     update: { value },
   });
-  return { date, usd: scraped.price, previousRate: engineAnnualRate(previous), rate: engineAnnualRate(readings) };
+  return { date, usd, previousRate: engineAnnualRate(previous), rate: engineAnnualRate(readings) };
 }
