@@ -4,9 +4,10 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { DAY_START, PHOTO_STALE_MIN } from "../../lib/hangar-cam-schedule";
 import { Icon } from "./Icon";
+import type { HangarWeather } from "../../lib/hangar-weather";
 import ImagePreviewModal from "./ImagePreviewModal";
 
-type Info = { connected: boolean; takenAt: string | null; daylight: boolean };
+type Info = { connected: boolean; takenAt: string | null; daylight: boolean; weather: HangarWeather | null };
 
 const formatTaken = (iso: string) =>
   new Date(iso).toLocaleString("es-CL", {
@@ -25,6 +26,57 @@ const formatAge = (min: number) => {
   const h = Math.floor(min / 60);
   return h < 48 ? `hace ${h} h` : `hace ${Math.floor(h / 24)} días`;
 };
+
+// Una lectura de viento de más de 15 minutos ya no describe el viento actual.
+const WEATHER_STALE_MIN = 15;
+
+const formatWind = ({ windKt, gustKt, windDir }: HangarWeather) => {
+  const speed = Math.round(windKt);
+  const gust = gustKt === null ? 0 : Math.round(gustKt);
+  const gusts = gust > speed ? `, ráfagas ${gust} kt` : "";
+  if (speed < 1) return `Calma${gusts}`;
+  const dir = windDir === null ? "" : `${String(Math.round(windDir / 10) * 10 || 360).padStart(3, "0")}° / `;
+  return `${dir}${speed} kt${gusts}`;
+};
+
+const formatNumber = (n: number, digits = 0) =>
+  n.toLocaleString("es-CL", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+
+function Weather({ weather, now }: { weather: HangarWeather; now: number }) {
+  const ageMin = Math.max(0, Math.floor((now - Date.parse(weather.observedAt)) / 60_000));
+  const stale = ageMin > WEATHER_STALE_MIN;
+  const { tempC, dewPointC, qnhHpa, rainRateMm, rainDayMm } = weather;
+  const items: [string, string][] = [["Viento", formatWind(weather)]];
+  if (qnhHpa !== null) {
+    // hPa sin decimales hacia abajo, como en los informes aeronáuticos; inHg para el altímetro del avión.
+    items.push(["QNH", `${Math.floor(qnhHpa)} hPa / ${(qnhHpa * 0.02953).toFixed(2)} inHg`]);
+  }
+  if (tempC !== null) {
+    items.push(
+      dewPointC === null
+        ? ["Temperatura", `${formatNumber(tempC)} °C`]
+        : ["Temp. / rocío", `${formatNumber(tempC)} / ${formatNumber(dewPointC)} °C`],
+    );
+  }
+  if (rainDayMm !== null) {
+    items.push(["Lluvia hoy", `${formatNumber(rainDayMm, 1)} mm${rainRateMm ? " (lloviendo)" : ""}`]);
+  }
+  return (
+    <div className="px-4 sm:px-6 py-3 border-t border-slate-200 dark:border-edge">
+      <dl className={`flex flex-wrap gap-x-8 gap-y-2 ${stale ? "opacity-60" : ""}`}>
+        {items.map(([label, value]) => (
+          <div key={label}>
+            <dt className="text-xs text-slate-500 dark:text-muted-foreground">{label}</dt>
+            <dd className="font-semibold text-slate-800 dark:text-foreground">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className={`mt-2 text-xs ${stale ? "font-medium text-amber-800 dark:text-amber-300" : "text-slate-500 dark:text-muted-foreground"}`}>
+        {stale ? "Datos antiguos de la estación" : "Estación meteorológica de Curacaví"} · {formatAge(ageMin)}
+      </p>
+    </div>
+  );
+}
 
 /**
  * Última foto del cielo de Curacaví. Sin foto no ocupa espacio, salvo para el
@@ -103,9 +155,10 @@ export default function HangarCam({ refreshKey = 0, showSettings = false }: { re
           className={`w-full h-48 sm:h-72 object-cover ${stale ? "opacity-60" : ""}`}
         />
       </button>
+      {info.weather && <Weather weather={info.weather} now={now} />}
       <div className="px-4 sm:px-6 py-2 flex items-center justify-between flex-wrap gap-x-4 gap-y-1">
         <p className="text-xs text-slate-500 dark:text-muted-foreground">
-          Se actualiza cada 30 minutos de día. Es solo una referencia: revisa el METAR y el pronóstico antes de volar.
+          La foto se actualiza cada 30 minutos de día. Es solo una referencia: revisa el pronóstico antes de volar.
         </p>
         {settings}
       </div>

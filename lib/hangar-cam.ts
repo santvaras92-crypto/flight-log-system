@@ -34,14 +34,14 @@ function encryptionKey(): Buffer {
   return Buffer.from(crypto.hkdfSync('sha256', secret, '', 'hangar-cam', 32));
 }
 
-function encrypt(text: string): string {
+export function encrypt(text: string): string {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(), iv);
   const data = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]);
   return JSON.stringify({ v: Buffer.concat([iv, cipher.getAuthTag(), data]).toString('base64') });
 }
 
-function decrypt(value: string): string {
+export function decrypt(value: string): string {
   const raw = Buffer.from(JSON.parse(value).v, 'base64');
   const decipher = crypto.createDecipheriv('aes-256-gcm', encryptionKey(), raw.subarray(0, 12));
   decipher.setAuthTag(raw.subarray(12, 28));
