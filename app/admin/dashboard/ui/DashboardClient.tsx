@@ -1445,7 +1445,7 @@ export default function DashboardClient({ initialData, overviewMetrics, paginati
             </button>
           </div>
           {financeSubTab === "movements" && <FinanzasTable movements={initialData.bankMovements || []} palette={palette} />}
-          {financeSubTab === "costs" && <CostAnalysis flights={initialData.allFlights || initialData.flights} overviewMetrics={overviewMetrics} components={initialData.components} fuelLogs={initialData.fuelLogs || []} />}
+          {financeSubTab === "costs" && <CostAnalysis flights={initialData.allFlights || initialData.flights} overviewMetrics={overviewMetrics} components={initialData.components} fuelLogs={initialData.fuelLogs || []} replacementParts={initialData.replacementParts || []} />}
         </>
       )}
 
@@ -6334,7 +6334,7 @@ function FinanceCharts({ flights, transactions, palette }: { flights: any[]; tra
 }
 
 // ==================== COST ANALYSIS COMPONENT ====================
-function CostAnalysis({ flights, overviewMetrics, components, fuelLogs }: { flights: any[]; overviewMetrics?: OverviewMetrics; components?: any[]; fuelLogs?: any[] }) {
+function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacementParts }: { flights: any[]; overviewMetrics?: OverviewMetrics; components?: any[]; fuelLogs?: any[]; replacementParts?: any[] }) {
   // --- Persist parameters in localStorage ---
   const STORAGE_KEY = 'cost-analysis-params';
   const getStored = () => {
@@ -6361,6 +6361,16 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs }: { flig
   // Total overhaul 2022:                CLP $47,827,628 — single-currency, only Chilean IPC inflation applies
   const [overhaulMotorCLP, setOverhaulMotorCLP] = useState(stored?.overhaulMotorCLP ?? 40160432);
   const [overhaulLaborCLP, setOverhaulLaborCLP] = useState(stored?.overhaulLaborCLP ?? 7667196);
+  // Component reserves: parts that do NOT come with a replacement engine (Lycoming ET-001
+  // lists carburetor + magnetos as shipped with the engine, but no starter/alternator).
+  // Costs in today's CLP, landed in Chile; installation labor not included. Projected to
+  // each part's due date in `computed`.
+  //   Propeller:  overhaul McCauley 1C160/DTM7557, F.718 Luis Urzúa (19-feb-2026), IVA incl.
+  //   Starter:    new Sky-Tec 149-NL/EC (replaces Prestolite MHB4016), ~USD 1,284 (dic-2026)
+  //   Alternator: new Plane Power AL24-F60 (replaces C611503-0102), ~USD 1,489 (dic-2026)
+  const [helicePrvCLP, setHelicePrvCLP] = useState(stored?.helicePrvCLP ?? 1011500);
+  const [partidaPrvCLP, setPartidaPrvCLP] = useState(stored?.partidaPrvCLP ?? 1850000);
+  const [alternadorPrvCLP, setAlternadorPrvCLP] = useState(stored?.alternadorPrvCLP ?? 2050000);
   const [clInflationPct, setClInflationPct] = useState(16.35); // Always starts at fallback, overwritten by live /api/ipc-chile fetch
   const [usCpiCumulPct, setUsCpiCumulPct] = useState(11.0); // CPI USA acumulado desde Sep 2022 (fallback ~3.5 años × ~2.8%/yr), overwritten by live /api/cpi-usa
   // Hours/year: defaults to LIVE rolling 365-day hobbs, but user can override
@@ -6419,6 +6429,7 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs }: { flig
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         usdRate, ufRate, avgasLiterCLP, aceiteLiterCLP, toaCLP, seguroUSD,
         cambioAceiteCLP, revision100CLP, overhaulMotorCLP, overhaulLaborCLP,
+        helicePrvCLP, partidaPrvCLP, alternadorPrvCLP,
         horasAnuales, seguroAnual, hangarAnual,
         toaPatentesAnual, contingenciasAnual, impuestoContadorAnual, limpiezaAnual,
         recaudado, valorHora, valorHoraUnit, interestRate, clForwardInflation, fuelTrendRate,
@@ -6432,6 +6443,7 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs }: { flig
     } catch {}
   }, [usdRate, ufRate, avgasLiterCLP, aceiteLiterCLP, toaCLP, seguroUSD,
     cambioAceiteCLP, revision100CLP, overhaulMotorCLP, overhaulLaborCLP,
+    helicePrvCLP, partidaPrvCLP, alternadorPrvCLP,
     horasAnuales, seguroAnual, hangarAnual,
     toaPatentesAnual, contingenciasAnual, impuestoContadorAnual, limpiezaAnual,
     recaudado, valorHora, valorHoraUnit, interestRate, clForwardInflation, fuelTrendRate,
@@ -7229,7 +7241,47 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs }: { flig
     // (operational hours consume TBO too, but their reserve share is absorbed by payers)
     const overhaulProvisionAnual = projectedMonthlyTarget * 12;
     const manttoOverhaul = overhaulProvisionAnual / horasPagadas;
-    const manttoHr = mantto100hr + manttoOil + manttoOverhaul;
+
+    // Component reserves: same sinking-fund logic as the engine overhaul. Today's cost
+    // is projected to the date the part is due, then funded with monthly savings that
+    // earn interestRate (no funds assumed collected yet) and spread over paying hours.
+    //   · fobShare (imported part, USD): grows at ENGINE_USD_TREND. That trend is
+    //     calibrated on engines; there is no price history for these parts.
+    //   · Everything else (freight, duty, IVA, local work): grows at Chilean inflation.
+    // Due = whichever comes first, hours or calendar, read live from the Replacement
+    // Plan (registering a change there restarts the countdown). The fallbacks only
+    // apply if the part is missing from the plan or its hours reference is unusable.
+    const engineTsmoh = engineComp ? Number(engineComp.horas_acumuladas) : 779.1;
+    const HELICE_VENCE_MS = new Date('2032-01-29T12:00:00Z').getTime(); // 72 months from the Jan-2026 overhaul
+    const YEAR_MS = 365.25 * 86400000;
+    const findPart = (dominio: string, re: RegExp) =>
+      replacementParts?.find((p: any) => p.dominio === dominio && re.test(p.descripcion || ''));
+    const componentReserves = [
+      { name: 'Propeller Overhaul', cost: helicePrvCLP, fobShare: 0, color: '#14b8a6',
+        part: findPart('PROPELLER', /h[eé]lice/i), fallbackYears: (HELICE_VENCE_MS - Date.now()) / YEAR_MS },
+      { name: 'Starter (new)', cost: partidaPrvCLP, fobShare: 0.70, color: '#a855f7',
+        part: findPart('ENGINE', /partida|starter/i), fallbackYears: (2000 - engineTsmoh) / tachPerYear },
+      { name: 'Alternator (new)', cost: alternadorPrvCLP, fobShare: 0.73, color: '#ec4899',
+        part: findPart('ENGINE', /alternador|alternator/i), fallbackYears: (2000 - engineTsmoh) / tachPerYear },
+    ].map(({ name, cost, fobShare, color, part, fallbackYears }) => {
+      const limits: number[] = [];
+      if (part?.remanenteHoras != null) limits.push(Number(part.remanenteHoras) / tachPerYear);
+      if (part?.remanenteDias != null) limits.push(Number(part.remanenteDias) / 365.25);
+      const yearsLeft = limits.length ? Math.min(...limits) : fallbackYears;
+      // Floor of 1 year so an overdue part does not blow up the hourly cost.
+      const years = Math.max(yearsLeft, 1);
+      const costAtDue = cost * (
+        fobShare * Math.pow(1 + ENGINE_USD_TREND, years) + (1 - fobShare) * Math.pow(1 + clInf, years)
+      );
+      const months = years * 12;
+      const monthly = rMonthly > 0
+        ? costAtDue * rMonthly / (Math.pow(1 + rMonthly, months) - 1)
+        : costAtDue / months;
+      const perHour = monthly * 12 / horasPagadas;
+      return { name, color, perHour, costAtDue, dueDate: new Date(Date.now() + yearsLeft * YEAR_MS), fromPlan: limits.length > 0 };
+    });
+    const manttoComponentes = componentReserves.reduce((s, c) => s + c.perHour, 0);
+    const manttoHr = mantto100hr + manttoOil + manttoOverhaul + manttoComponentes;
     const totalVariableHr = combustibleHr + aceiteHr + manttoHr;
     // Operational-hours cost: the direct variable cost (fuel + oil + maintenance wear)
     // of the non-revenue hours, absorbed as an annual fixed cost.
@@ -7323,6 +7375,7 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs }: { flig
       { name: '100hr Insp.', value: mantto100hr, color: '#3b82f6' },
       { name: 'Oil Change', value: manttoOil, color: '#06b6d4' },
       { name: 'Overhaul Reserve', value: manttoOverhaul, color: '#f97316' },
+      ...componentReserves.map(c => ({ name: c.name, value: c.perHour, color: c.color })),
     ];
 
     const costPerHourBreakdown = [
@@ -7332,6 +7385,7 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs }: { flig
 
     return {
       combustibleHr, aceiteHr, manttoHr, mantto100hr, manttoOil, manttoOverhaul,
+      componentReserves, manttoComponentes,
       totalVariableHr, overhaulProvisionAnual, totalFijoAnual, totalFijoMes, totalFijoHr,
       horasPagadas, horasProp, costoPropietarioAnual,
       totalCostoHr, gananciaHr, margen, faltaOverhaul, anosRemanentes,
@@ -7356,7 +7410,7 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs }: { flig
       // H/T ratio used
       htRatio, maintInterval, tachPerYear,
     };
-  }, [usdRate, ufRate, avgasLiterCLP, aceiteLiterCLP, toaCLP, seguroUSD, cambioAceiteCLP, revision100CLP, overhaulCLP, overhaulCycleHrs, seguroAnual, hangarAnual, toaPatentesAnual, contingenciasAnual, impuestoContadorAnual, limpiezaAnual, recaudado, valorHoraCLP, interestRate, clForwardInflation, fuelTrendRate, overviewMetrics, overhaulMotorCLP, overhaulLaborCLP, clInflationPct, engineMarketPriceUSD, components, horasAnuales, horasPropietario, extenderTboCalendario]);
+  }, [usdRate, ufRate, avgasLiterCLP, aceiteLiterCLP, toaCLP, seguroUSD, cambioAceiteCLP, revision100CLP, overhaulCLP, overhaulCycleHrs, seguroAnual, hangarAnual, toaPatentesAnual, contingenciasAnual, impuestoContadorAnual, limpiezaAnual, recaudado, valorHoraCLP, interestRate, clForwardInflation, fuelTrendRate, overviewMetrics, overhaulMotorCLP, overhaulLaborCLP, clInflationPct, engineMarketPriceUSD, components, horasAnuales, horasPropietario, extenderTboCalendario, replacementParts, helicePrvCLP, partidaPrvCLP, alternadorPrvCLP]);
 
   // Actual data from flights (yearly hours)
   const yearlyHours = useMemo(() => {
@@ -7764,6 +7818,25 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs }: { flig
                       <span className="text-[9px] text-slate-400 dark:text-faint">CLP</span>
                     </div>
                   </div>
+                </div>
+                {/* Component reserves — next to the overhaul cost they complement */}
+                <p className="text-[10px] font-semibold text-slate-400 dark:text-faint uppercase tracking-wider mt-4 mb-2">Component Costs (today) · ${formatCurrency(Math.round(computed.manttoComponentes))}/hr</p>
+                <div className="space-y-0.5 divide-y divide-slate-100 dark:divide-edge">
+                  {[
+                    { label: 'Propeller (overhaul)', value: helicePrvCLP, onChange: setHelicePrvCLP },
+                    { label: 'Starter (new)', value: partidaPrvCLP, onChange: setPartidaPrvCLP },
+                    { label: 'Alternator (new)', value: alternadorPrvCLP, onChange: setAlternadorPrvCLP },
+                  ].map((p, i) => {
+                    const c = computed.componentReserves[i];
+                    return (
+                      <div key={p.label} className="pb-1.5">
+                        <ParamInput label={p.label} value={p.value} onChange={p.onChange} />
+                        <p className="text-[9px] text-slate-400 dark:text-faint">
+                          {formatFecha(c.dueDate, { month: 'short', year: 'numeric' })}{c.fromPlan ? '' : ' (est.)'}: ${formatCurrency(Math.round(c.costAtDue))} · ${formatCurrency(Math.round(c.perHour))}/hr
+                        </p>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
               {/* Fixed costs */}
