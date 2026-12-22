@@ -60,6 +60,8 @@ There is no test suite. To check a change, type-check and build, run a script ag
 
 **Compliance auditor** (`lib/compliance-auditor.ts`, `lib/aircraft-profile.ts`): scans the FAA Federal Register for ADs, Lycoming Service Bulletins, and optionally DGAC, then uses GPT-4o to decide serial-level applicability against `AIRCRAFT_PROFILE` and the document-backed `KNOWN_FACTS`. Results are upserted into `ComplianceDirective`/`ComplianceEvent`. An anti-hallucination guard means the LLM may only return directive/SB numbers that exist in the fetched source. Keep that invariant when changing prompts. Only add to `KNOWN_FACTS` from verified documents.
 
+**Engine price rate** (`lib/engine-price.ts`, `lib/engine-price-trend.ts`): `.github/workflows/engine-price.yml` calls `/api/cron/engine-price` every quarter, which stores the real Air Power price in `AppCache` (`engine-price-readings`). Cost Analysis fits the engine's annual growth to the real prices since Dec 2021; with no readings it uses 6.5 %. Never store a fallback or estimated price as a reading.
+
 **Other lib modules**: `uf-service.ts` (Chilean UF index), `hobbs-predictor.ts`, `generate-*-pdf.ts` / `generate-complete-excel-backup.ts` (exports and the monthly emailed backup), `r2-storage.ts` (R2 used only when all `R2_*` env vars exist; uploads are also saved locally). `AppCache` is a key→JSON table used to cache external data (Brent, CPI, engine price, etc.) and user overrides.
 
 ## Datos canónicos de la aeronave — NO INVENTAR
