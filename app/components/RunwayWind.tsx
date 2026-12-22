@@ -63,12 +63,11 @@ export default function RunwayWind({ windKt, windDir }: { windKt: number; windDi
       </div>
       <div className="flex items-center gap-2">
         {number("29")}
-        <div className="flex-1 h-9 flex items-center justify-center gap-3 bg-slate-500 dark:bg-slate-600 text-white text-sm font-semibold">
-          800 x 18 m
-          <span className="px-2 py-0.5 rounded bg-slate-800 text-xs">ASPH</span>
-        </div>
+        {/* A escala: 800 x 18 m */}
+        <div className="flex-1 aspect-[800/18] bg-slate-500 dark:bg-slate-400" />
         {number("11")}
       </div>
+      <p className="text-center text-xs text-slate-500 dark:text-muted-foreground">800 x 18 m · ASPH</p>
     </div>
   );
 }
