@@ -7094,8 +7094,14 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
       .catch(() => {}); // Silent fail, keeps defaults
   }, [engineMarketPriceOverride]);
 
-  // Consumption rates — use real fuel rate from flight data when available
-  const fuelLPH = overviewMetrics?.fuelRateLph || 26.5; // fallback: 7 GPH × 3.785
+  // Fuel rate: liters loaded ÷ ALL Hobbs hours since Sep 9, 2020, live from the dashboard.
+  // The Overview "Fuel Rate" card divides by 90% of those hours (excludes 10% idle). That
+  // rate must not be used here: cost/hr is charged on full Hobbs hours, so it would count
+  // ~11% more fuel than was actually loaded.
+  const fuelLitros = overviewMetrics?.fuelConsumed || 0;
+  const fuelHobbs = overviewMetrics?.hoursSinceSep2020 || 0;
+  const fuelRateIsLive = fuelLitros > 0 && fuelHobbs > 0;
+  const fuelLPH = fuelRateIsLive ? fuelLitros / fuelHobbs : 23.4; // fallback: rate at Dec 2026
   const oilLPH = 0.0475;
 
   // --- Computed values ---
@@ -7661,12 +7667,18 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
                   </div>
                   {/* Fuel rate — read-only, from real flight data */}
                   <div className="flex items-center justify-between gap-2 py-1.5">
-                    <span className="text-xs text-slate-600 dark:text-foreground-soft truncate flex items-center gap-1.5">Fuel rate{overviewMetrics?.fuelRateLph && <span className="px-1.5 py-0.5 text-[9px] font-bold bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 rounded-full">LIVE</span>}</span>
+                    <span className="text-xs text-slate-600 dark:text-foreground-soft truncate flex items-center gap-1.5">Fuel rate{fuelRateIsLive && <span className="px-1.5 py-0.5 text-[9px] font-bold bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 rounded-full">LIVE</span>}</span>
                     <div className="flex items-center gap-1">
                       <span className="text-[11px] font-mono font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-500/10 px-2 py-0.5 rounded">{fuelLPH.toFixed(1)} LPH</span>
                       <span className="text-[9px] text-slate-400 dark:text-faint">({(fuelLPH / 3.785).toFixed(1)} GPH)</span>
                     </div>
                   </div>
+                  <p className="text-[9px] leading-snug text-slate-500 dark:text-muted-foreground py-1.5">
+                    {fuelRateIsLive
+                      ? <>{Math.round(fuelLitros).toLocaleString('es-CL')} L cargados ÷ {fuelHobbs.toLocaleString('es-CL', { maximumFractionDigits: 1 })} h Hobbs desde el 9-sep-2020. Usa el 100% de las horas, porque el costo se reparte por hora Hobbs.</>
+                      : <>Valor de respaldo: sin datos de litros u horas.</>}
+                    {overviewMetrics?.fuelRateLph ? <> La tarjeta Fuel Rate de Overview muestra {overviewMetrics.fuelRateLph.toLocaleString('es-CL', { maximumFractionDigits: 1 })} L/h porque descuenta 10% de ralentí.</> : null}
+                  </p>
                   <ParamInput label="Oil / liter" value={aceiteLiterCLP} onChange={setAceiteLiterCLP} unit="CLP" />
                   {/* Revenue / hour — CLP ↔ UF toggle */}
                   <div className="flex items-center justify-between gap-2 py-1.5">
