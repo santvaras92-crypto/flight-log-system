@@ -6363,7 +6363,8 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
   const [overhaulLaborCLP, setOverhaulLaborCLP] = useState(stored?.overhaulLaborCLP ?? 7667196);
   // Component reserves: parts that do NOT come with a replacement engine (Lycoming ET-001
   // lists carburetor + magnetos as shipped with the engine, but no starter/alternator).
-  // Costs in today's CLP, landed in Chile; installation labor not included.
+  // Costs in today's CLP, landed in Chile; installation labor not included. Projected to
+  // each part's due date in `computed`.
   //   Propeller:  overhaul McCauley 1C160/DTM7557, F.718 Luis Urzúa (19-feb-2026), IVA incl.
   //   Starter:    new Sky-Tec 149-NL/EC (replaces Prestolite MHB4016), ~USD 1,284 (dic-2026)
   //   Alternator: new Plane Power AL24-F60 (replaces C611503-0102), ~USD 1,489 (dic-2026)
@@ -7241,31 +7242,43 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
     const overhaulProvisionAnual = projectedMonthlyTarget * 12;
     const manttoOverhaul = overhaulProvisionAnual / horasPagadas;
 
-    // Component reserves: cost today ÷ paying hours left until the part is due.
+    // Component reserves: same sinking-fund logic as the engine overhaul. Today's cost
+    // is projected to the date the part is due, then funded with monthly savings that
+    // earn interestRate (no funds assumed collected yet) and spread over paying hours.
+    //   · fobShare (imported part, USD): grows at ENGINE_USD_TREND. That trend is
+    //     calibrated on engines; there is no price history for these parts.
+    //   · Everything else (freight, duty, IVA, local work): grows at Chilean inflation.
     // Due = whichever comes first, hours or calendar, read live from the Replacement
     // Plan (registering a change there restarts the countdown). The fallbacks only
     // apply if the part is missing from the plan or its hours reference is unusable.
-    // Straight-line in today's pesos: fund interest is assumed to offset inflation.
     const engineTsmoh = engineComp ? Number(engineComp.horas_acumuladas) : 779.1;
     const HELICE_VENCE_MS = new Date('2032-01-29T12:00:00Z').getTime(); // 72 months from the Jan-2026 overhaul
     const YEAR_MS = 365.25 * 86400000;
     const findPart = (dominio: string, re: RegExp) =>
       replacementParts?.find((p: any) => p.dominio === dominio && re.test(p.descripcion || ''));
     const componentReserves = [
-      { name: 'Propeller Overhaul', cost: helicePrvCLP, color: '#14b8a6',
+      { name: 'Propeller Overhaul', cost: helicePrvCLP, fobShare: 0, color: '#14b8a6',
         part: findPart('PROPELLER', /h[eé]lice/i), fallbackYears: (HELICE_VENCE_MS - Date.now()) / YEAR_MS },
-      { name: 'Starter (new)', cost: partidaPrvCLP, color: '#a855f7',
+      { name: 'Starter (new)', cost: partidaPrvCLP, fobShare: 0.70, color: '#a855f7',
         part: findPart('ENGINE', /partida|starter/i), fallbackYears: (2000 - engineTsmoh) / tachPerYear },
-      { name: 'Alternator (new)', cost: alternadorPrvCLP, color: '#ec4899',
+      { name: 'Alternator (new)', cost: alternadorPrvCLP, fobShare: 0.73, color: '#ec4899',
         part: findPart('ENGINE', /alternador|alternator/i), fallbackYears: (2000 - engineTsmoh) / tachPerYear },
-    ].map(({ name, cost, color, part, fallbackYears }) => {
+    ].map(({ name, cost, fobShare, color, part, fallbackYears }) => {
       const limits: number[] = [];
       if (part?.remanenteHoras != null) limits.push(Number(part.remanenteHoras) / tachPerYear);
       if (part?.remanenteDias != null) limits.push(Number(part.remanenteDias) / 365.25);
       const yearsLeft = limits.length ? Math.min(...limits) : fallbackYears;
       // Floor of 1 year so an overdue part does not blow up the hourly cost.
-      const perHour = cost / (Math.max(yearsLeft, 1) * horasPagadas);
-      return { name, color, perHour, dueDate: new Date(Date.now() + yearsLeft * YEAR_MS), fromPlan: limits.length > 0 };
+      const years = Math.max(yearsLeft, 1);
+      const costAtDue = cost * (
+        fobShare * Math.pow(1 + ENGINE_USD_TREND, years) + (1 - fobShare) * Math.pow(1 + clInf, years)
+      );
+      const months = years * 12;
+      const monthly = rMonthly > 0
+        ? costAtDue * rMonthly / (Math.pow(1 + rMonthly, months) - 1)
+        : costAtDue / months;
+      const perHour = monthly * 12 / horasPagadas;
+      return { name, color, perHour, costAtDue, dueDate: new Date(Date.now() + yearsLeft * YEAR_MS), fromPlan: limits.length > 0 };
     });
     const manttoComponentes = componentReserves.reduce((s, c) => s + c.perHour, 0);
     const manttoHr = mantto100hr + manttoOil + manttoOverhaul + manttoComponentes;
@@ -7806,6 +7819,25 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
                     </div>
                   </div>
                 </div>
+                {/* Component reserves — next to the overhaul cost they complement */}
+                <p className="text-[10px] font-semibold text-slate-400 dark:text-faint uppercase tracking-wider mt-4 mb-2">Component Costs (today) · ${formatCurrency(Math.round(computed.manttoComponentes))}/hr</p>
+                <div className="space-y-0.5 divide-y divide-slate-100 dark:divide-edge">
+                  {[
+                    { label: 'Propeller (overhaul)', value: helicePrvCLP, onChange: setHelicePrvCLP },
+                    { label: 'Starter (new)', value: partidaPrvCLP, onChange: setPartidaPrvCLP },
+                    { label: 'Alternator (new)', value: alternadorPrvCLP, onChange: setAlternadorPrvCLP },
+                  ].map((p, i) => {
+                    const c = computed.componentReserves[i];
+                    return (
+                      <div key={p.label} className="pb-1.5">
+                        <ParamInput label={p.label} value={p.value} onChange={p.onChange} />
+                        <p className="text-[9px] text-slate-400 dark:text-faint">
+                          {formatFecha(c.dueDate, { month: 'short', year: 'numeric' })}{c.fromPlan ? '' : ' (est.)'}: ${formatCurrency(Math.round(c.costAtDue))} · ${formatCurrency(Math.round(c.perHour))}/hr
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
               {/* Fixed costs */}
               <div>
@@ -7829,27 +7861,6 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 mt-2">
                 <ParamInput label="Interest on funds" value={interestRate} onChange={setInterestRate} unit="%/yr" />
                 <ParamInput label="IPC Chile fwd" value={clForwardInflation} onChange={setClForwardInflation} unit="%/yr" />
-              </div>
-            </div>
-            {/* Component reserves row */}
-            <div className="mt-4 pt-4 border-t border-slate-100 dark:border-edge">
-              <p className="text-[10px] font-semibold text-slate-400 dark:text-faint uppercase tracking-wider mb-2">Component Reserves · ${formatCurrency(Math.round(computed.manttoComponentes))}/hr</p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                {[
-                  { label: 'Propeller (overhaul)', value: helicePrvCLP, onChange: setHelicePrvCLP },
-                  { label: 'Starter (new)', value: partidaPrvCLP, onChange: setPartidaPrvCLP },
-                  { label: 'Alternator (new)', value: alternadorPrvCLP, onChange: setAlternadorPrvCLP },
-                ].map((p, i) => {
-                  const c = computed.componentReserves[i];
-                  return (
-                    <div key={p.label}>
-                      <ParamInput label={p.label} value={p.value} onChange={p.onChange} />
-                      <p className="text-[9px] text-slate-400 dark:text-faint">
-                        ${formatCurrency(Math.round(c.perHour))}/hr · due {formatFecha(c.dueDate, { month: 'short', year: 'numeric' })}{c.fromPlan ? '' : ' (est.)'}
-                      </p>
-                    </div>
-                  );
-                })}
               </div>
             </div>
           </div>
