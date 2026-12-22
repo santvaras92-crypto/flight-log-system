@@ -6,6 +6,7 @@ import { DAY_START, PHOTO_STALE_MIN } from "../../lib/hangar-cam-schedule";
 import { Icon } from "./Icon";
 import type { HangarWeather } from "../../lib/hangar-weather";
 import ImagePreviewModal from "./ImagePreviewModal";
+import RunwayWind from "./RunwayWind";
 
 type Info = { connected: boolean; takenAt: string | null; daylight: boolean; weather: HangarWeather | null };
 
@@ -73,6 +74,7 @@ function Weather({ weather, now }: { weather: HangarWeather; now: number }) {
           </div>
         ))}
       </dl>
+      {!stale && <RunwayWind windKt={weather.windKt} windDir={weather.windDir} />}
       <p className={`mt-2 text-xs ${stale ? "font-medium text-amber-800 dark:text-amber-300" : "text-slate-500 dark:text-muted-foreground"}`}>
         {stale ? "Datos antiguos de la estación" : "Estación meteorológica de Curacaví"} · {formatAge(ageMin)}
       </p>
