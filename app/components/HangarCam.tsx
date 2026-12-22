@@ -24,7 +24,9 @@ const formatAge = (min: number) => {
   if (min < 1) return "recién";
   if (min < 60) return `hace ${min} min`;
   const h = Math.floor(min / 60);
-  return h < 48 ? `hace ${h} h` : `hace ${Math.floor(h / 24)} días`;
+  if (h >= 48) return `hace ${Math.floor(h / 24)} días`;
+  const rest = min % 60;
+  return rest === 0 ? `hace ${h} h` : `hace ${h} h ${rest} min`;
 };
 
 // Una lectura de viento de más de 15 minutos ya no describe el viento actual.
