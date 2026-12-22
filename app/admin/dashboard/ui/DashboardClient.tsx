@@ -8524,7 +8524,10 @@ function CostAnalysis({ flights, overviewMetrics, components, fuelLogs, replacem
                         <g key={i}>
                           <circle cx={x(a.t)} cy={y(a.usd)} r={3.5} className="fill-blue-600 dark:fill-blue-400" />
                           <title>{a.label} · ${a.usd.toLocaleString()}</title>
-                          <text x={x(a.t)} y={y(a.usd) - 7} textAnchor="middle" className="fill-slate-500 dark:fill-slate-400" fontSize={8} fontFamily="monospace">${(a.usd / 1000).toFixed(1)}k</text>
+                          {/* label only if the next point leaves room for it */}
+                          {(i === anchors.length - 1 || x(anchors[i + 1].t) - x(a.t) > 32) && (
+                            <text x={x(a.t)} y={y(a.usd) - 7} textAnchor="middle" className="fill-slate-500 dark:fill-slate-400" fontSize={8} fontFamily="monospace">${(a.usd / 1000).toFixed(1)}k</text>
+                          )}
                         </g>
                       ))}
                       {/* TBO projection marker */}
