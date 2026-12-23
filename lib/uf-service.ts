@@ -1,154 +1,187 @@
-// UF Service - Fetches daily UF value from mindicador.cl API
-// UF (Unidad de Fomento) is a Chilean inflation-indexed unit of account
+// UF Service: valor diario de la UF (Unidad de Fomento).
+//
+// Regla: un vuelo se cobra con la UF EXACTA del día en que se voló. Nunca se
+// usa la de otro día ni un valor aproximado. Para que eso no dependa de un solo
+// sitio, el valor se busca en este orden:
+//   1. Memoria del proceso y AppCache (`uf-year:<año>`), que guardan el año.
+//   2. SII (tabla oficial del año), mindicador.cl y findic.cl, con reintento.
+// La UF se publica por adelantado (hasta el día 9 del mes siguiente), así que
+// startUFScheduler() la deja guardada antes de que haga falta.
+import { prisma } from './prisma';
+import { parseSiiYear, plausibleUF } from './uf-parse';
 
-interface MindicadorResponse {
-  version: string;
-  autor: string;
-  codigo: string;
-  nombre: string;
-  unidad_medida: string;
-  serie: Array<{
-    fecha: string;
-    valor: number;
-  }>;
+type UFYear = Record<string, number>; // "YYYY-MM-DD" → valor
+
+const FETCH_TIMEOUT_MS = 5000;
+// Ventaja que se le da al SII (fuente oficial) antes de consultar los respaldos.
+const BACKUP_DELAY_MS = 1200;
+const ATTEMPTS = 2;
+const REFRESH_INTERVAL_MS = 12 * 60 * 60 * 1000;
+
+const memory = new Map<string, UFYear>();
+const cacheKey = (year: string) => `uf-year:${year}`;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+async function get(url: string): Promise<Response> {
+  const res = await fetch(url, {
+    cache: 'no-store', // el caché es el nuestro: solo guarda valores validados
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  return res;
 }
 
-interface UFData {
-  valor: number;
-  fecha: string;
-  fetchedAt: number;
+async function fromSii(year: string): Promise<UFYear> {
+  const res = await get(`https://www.sii.cl/valores_y_fechas/uf/uf${year}.htm`);
+  return parseSiiYear(await res.text(), Number(year));
 }
 
-// Cache UF value for 1 hour (in milliseconds)
-const CACHE_DURATION = 60 * 60 * 1000;
+/** mindicador.cl y findic.cl comparten el formato: /api/uf/DD-MM-YYYY → serie[]. */
+async function fromIndicadorApi(host: string, iso: string): Promise<UFYear> {
+  const [y, m, d] = iso.split('-');
+  const data = await (await get(`https://${host}/api/uf/${d}-${m}-${y}`)).json();
+  // El valor debe ser de esa fecha exacta, nunca de otro día.
+  const point = data?.serie?.find((p: { fecha?: string }) => p.fecha?.startsWith(iso));
+  if (!point || !plausibleUF(point.valor)) throw new Error(`${host}: sin UF para ${iso}`);
+  return { [iso]: point.valor };
+}
 
-let cachedUF: UFData | null = null;
-
-// mindicador.cl a veces tarda decenas de segundos o no responde. Sin timeout,
-// la página que lo llama (ej. /admin/validacion) queda colgada esperando.
-const FETCH_TIMEOUT_MS = 4000;
-// UF of a specific date: a bit more patience, since there is no fallback.
-const DATE_FETCH_TIMEOUT_MS = 8000;
-// Tras un fallo, no reintentar en cada carga de página durante este lapso.
-const FAILURE_BACKOFF_MS = 10 * 60 * 1000;
-let lastLatestFailureAt = 0;
-
-/**
- * Fetch current UF value from mindicador.cl
- * Uses caching to avoid excessive API calls
- */
-export async function getUFValue(): Promise<{ valor: number; fecha: string }> {
-  // Return cached value if still valid
-  if (cachedUF && Date.now() - cachedUF.fetchedAt < CACHE_DURATION) {
-    return { valor: cachedUF.valor, fecha: cachedUF.fecha };
-  }
-
-  // Recent failure: skip the network and use the fallback right away
-  if (Date.now() - lastLatestFailureAt < FAILURE_BACKOFF_MS) {
-    if (cachedUF) return { valor: cachedUF.valor, fecha: cachedUF.fecha };
-    return { valor: 38500, fecha: new Date().toISOString() };
-  }
-
+/** Lee lo guardado en la base. Si la base falla, se sigue con las fuentes. */
+async function loadYear(year: string): Promise<UFYear> {
   try {
-    const response = await fetch('https://mindicador.cl/api/uf', {
-      next: { revalidate: 3600 }, // Next.js cache for 1 hour
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Failed to fetch UF: ${response.status}`);
-    }
-
-    const data: MindicadorResponse = await response.json();
-
-    if (!data.serie || data.serie.length === 0) {
-      throw new Error('No UF data available');
-    }
-
-    // Get the most recent value (first in the series)
-    const latestUF = data.serie[0];
-
-    // Update cache
-    cachedUF = {
-      valor: latestUF.valor,
-      fecha: latestUF.fecha,
-      fetchedAt: Date.now(),
-    };
-
-    return { valor: latestUF.valor, fecha: latestUF.fecha };
-  } catch (error) {
-    console.error('Error fetching UF:', error);
-    lastLatestFailureAt = Date.now();
-
-    // Return cached value even if expired, as fallback
-    if (cachedUF) {
-      console.warn('Using expired UF cache as fallback');
-      return { valor: cachedUF.valor, fecha: cachedUF.fecha };
-    }
-
-    // Last resort fallback - approximate UF value (should rarely happen)
-    console.warn('Using fallback UF value');
-    return { valor: 38500, fecha: new Date().toISOString() };
+    const row = await prisma.appCache.findUnique({ where: { key: cacheKey(year) } });
+    return row ? JSON.parse(row.value) : {};
+  } catch (e) {
+    console.error('[UF] caché no disponible:', e instanceof Error ? e.message : e);
+    return {};
   }
 }
 
-// Cache UF values per specific calendar date (key "DD-MM-YYYY").
-// A past date's UF never changes, so this cache is safe to keep for the
-// lifetime of the server process. Only exact values are cached.
-const dateCache = new Map<string, { valor: number; fecha: string }>();
+async function remember(year: string, values: UFYear): Promise<void> {
+  const saved = await loadYear(year);
+  const merged = { ...saved, ...memory.get(year), ...values };
+  memory.set(year, merged);
+  if (Object.keys(values).every((k) => saved[k] === values[k])) return;
+  try {
+    const value = JSON.stringify(merged);
+    await prisma.appCache.upsert({
+      where: { key: cacheKey(year) },
+      create: { key: cacheKey(year), value },
+      update: { value },
+    });
+  } catch (e) {
+    console.error('[UF] no se pudo guardar:', e instanceof Error ? e.message : e);
+  }
+}
+
+/** Primera fuente que entregue la UF de esa fecha exacta. */
+async function fetchUF(iso: string): Promise<UFYear> {
+  const year = iso.slice(0, 4);
+  const sii = fromSii(year).then((values) => {
+    if (!values[iso]) throw new Error(`SII: sin UF para ${iso}`);
+    return values;
+  });
+  // Los respaldos parten si el SII falla o si demora más que BACKUP_DELAY_MS.
+  let siiOk = false;
+  const siiFailed = new Promise<void>((resolve) => { sii.then(() => { siiOk = true; }, () => resolve()); });
+  const backup = async (host: string) => {
+    await Promise.race([siiFailed, sleep(BACKUP_DELAY_MS)]);
+    if (siiOk) throw new Error(`${host}: no hizo falta`);
+    return fromIndicadorApi(host, iso);
+  };
+  return Promise.any([sii, backup('mindicador.cl'), backup('findic.cl')]);
+}
+
+const inflight = new Map<string, Promise<number>>();
+
+async function resolveUF(iso: string): Promise<number> {
+  const year = iso.slice(0, 4);
+  const saved = (await loadYear(year))[iso];
+  if (saved) {
+    memory.set(year, { ...memory.get(year), [iso]: saved });
+    return saved;
+  }
+  let lastError: unknown;
+  for (let i = 0; i < ATTEMPTS; i++) {
+    if (i > 0) await sleep(500);
+    try {
+      const values = await fetchUF(iso);
+      await remember(year, values);
+      return values[iso];
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw lastError;
+}
 
 /**
- * Fetch the UF value for a SPECIFIC calendar date from mindicador.cl.
+ * UF de una fecha calendario específica. Si ninguna fuente la entrega,
+ * `exacta` es false y `valor` 0: quien llama no debe usarlo.
  *
- * A flight must be charged with the UF of the exact day it was FLOWN. There
- * is NO fallback to another day's UF: if the value for that date can't be
- * obtained, `exacta` is false and `valor` is 0, so the caller must not use it
- * (the validation page then asks for a reload or a manual rate).
- *
- * @param date - The flight date (Date or ISO / YYYY-MM-DD string).
+ * @param date - Fecha del vuelo (Date o string ISO / YYYY-MM-DD).
  */
 export async function getUFValueForDate(
   date: Date | string,
 ): Promise<{ valor: number; fecha: string; exacta: boolean }> {
-  // Extract the calendar date. Flights are anchored at noon, and the app
-  // formats dates from their UTC parts (see lib/date-utils.ts), so we do the
-  // same here to stay consistent regardless of server timezone.
+  // Los vuelos se anclan a mediodía y la app usa las partes UTC de la fecha
+  // (ver lib/date-utils.ts); aquí igual, sin depender de la zona del servidor.
   const d = new Date(date);
   if (isNaN(d.getTime())) return { valor: 0, fecha: String(date), exacta: false };
+  const iso = d.toISOString().slice(0, 10);
 
-  const dd = String(d.getUTCDate()).padStart(2, '0');
-  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const yyyy = d.getUTCFullYear();
-  const key = `${dd}-${mm}-${yyyy}`;
-
-  const cached = dateCache.get(key);
-  if (cached) return { ...cached, exacta: true };
+  const known = memory.get(iso.slice(0, 4))?.[iso];
+  if (known) return { valor: known, fecha: iso, exacta: true };
 
   try {
-    const response = await fetch(`https://mindicador.cl/api/uf/${key}`, {
-      next: { revalidate: 86400 }, // 1 day — past UF values are immutable
-      // Without a timeout a slow mindicador.cl leaves the page hanging.
-      signal: AbortSignal.timeout(DATE_FETCH_TIMEOUT_MS),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Failed to fetch UF for ${key}: ${response.status}`);
+    // Varios vuelos pendientes del mismo día comparten una sola consulta.
+    let pending = inflight.get(iso);
+    if (!pending) {
+      pending = resolveUF(iso).finally(() => inflight.delete(iso));
+      inflight.set(iso, pending);
     }
-
-    const data: MindicadorResponse = await response.json();
-    const point = data.serie?.[0];
-    // The value must belong to that exact date, never another day's.
-    if (!point || !point.valor || !point.fecha?.startsWith(`${yyyy}-${mm}-${dd}`)) {
-      throw new Error(`No UF published for ${key}`);
-    }
-
-    const uf = { valor: point.valor, fecha: point.fecha };
-    dateCache.set(key, uf);
-    return { ...uf, exacta: true };
-  } catch (error) {
-    console.error(`Error fetching UF for ${key}:`, error);
-    return { valor: 0, fecha: `${yyyy}-${mm}-${dd}`, exacta: false };
+    return { valor: await pending, fecha: iso, exacta: true };
+  } catch (e) {
+    const detail = e instanceof AggregateError ? e.errors.map(String).join(' | ') : String(e);
+    console.error(`[UF] ninguna fuente entregó la UF del ${iso}: ${detail}`);
+    return { valor: 0, fecha: iso, exacta: false };
   }
+}
+
+const todayChile = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago' }).format(new Date());
+
+/** UF de hoy (hora de Chile). Lanza error si no se puede obtener. */
+export async function getUFValue(): Promise<{ valor: number; fecha: string }> {
+  const { valor, fecha, exacta } = await getUFValueForDate(todayChile());
+  if (!exacta) throw new Error(`UF del ${fecha} no disponible`);
+  return { valor, fecha };
+}
+
+/** Guarda la tabla del SII, con los días ya publicados por adelantado. */
+async function refreshUF(): Promise<void> {
+  const today = todayChile();
+  const year = today.slice(0, 4);
+  try {
+    await remember(year, await fromSii(year));
+  } catch (e) {
+    console.error('[UF] SII no disponible al actualizar:', e instanceof Error ? e.message : e);
+    await getUFValueForDate(today); // al menos la de hoy, por los respaldos
+  }
+  // En diciembre el SII ya publica los primeros días de enero.
+  if (today.slice(5, 7) === '12') {
+    const next = String(Number(year) + 1);
+    await fromSii(next).then((v) => remember(next, v)).catch(() => {});
+  }
+}
+
+/** Actualiza la UF guardada al arrancar el servidor y cada 12 horas. */
+export function startUFScheduler() {
+  const g = globalThis as unknown as { __ufTimer?: ReturnType<typeof setInterval> };
+  if (g.__ufTimer) return;
+  const tick = () => { refreshUF().catch((e) => console.error('[UF] actualización:', e)); };
+  g.__ufTimer = setInterval(tick, REFRESH_INTERVAL_MS);
+  g.__ufTimer.unref?.();
+  tick();
 }
 
 /**

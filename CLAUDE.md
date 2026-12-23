@@ -62,7 +62,7 @@ There is no test suite. To check a change, type-check and build, run a script ag
 
 **Engine price rate** (`lib/engine-price.ts`, `lib/engine-price-trend.ts`): each quarter the real Air Power price is read outside the app (the site answers 403 to Railway) and passed to `.github/workflows/engine-price.yml`, which calls `/api/cron/engine-price` to store it in `AppCache` (`engine-price-readings`). Cost Analysis fits the engine's annual growth to the real prices since Dec 2021; with no readings it uses 6.5 %. Never store a fallback or estimated price as a reading.
 
-**Other lib modules**: `uf-service.ts` (Chilean UF index), `hobbs-predictor.ts`, `generate-*-pdf.ts` / `generate-complete-excel-backup.ts` (exports and the monthly emailed backup), `r2-storage.ts` (R2 used only when all `R2_*` env vars exist; uploads are also saved locally). `AppCache` is a key→JSON table used to cache external data (Brent, CPI, engine price, etc.) and user overrides.
+**Other lib modules**: `uf-service.ts` (Chilean UF index: exact value of the flight's day only, never another day's; SII → mindicador.cl/findic.cl, saved per year in `AppCache` `uf-year:<year>` and refreshed every 12 h in production), `hobbs-predictor.ts`, `generate-*-pdf.ts` / `generate-complete-excel-backup.ts` (exports and the monthly emailed backup), `r2-storage.ts` (R2 used only when all `R2_*` env vars exist; uploads are also saved locally). `AppCache` is a key→JSON table used to cache external data (Brent, CPI, engine price, etc.) and user overrides.
 
 ## Datos canónicos de la aeronave — NO INVENTAR
 
