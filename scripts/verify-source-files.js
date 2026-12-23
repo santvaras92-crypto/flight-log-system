@@ -18,6 +18,7 @@ const CRITICAL_FILES = [
   'lib/generate-flight-logbook-pdf.ts',
   'lib/generate-complete-excel-backup.ts',
   'lib/hobbs-predictor.ts',
+  'lib/pilot-balances.ts',
   'app/actions/pilot-actions.ts',
   'app/actions/create-flight-submission.ts',
   'app/actions/create-fuel.ts',

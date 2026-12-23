@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import DashboardClient from "./ui/DashboardClient";
 import fs from "fs";
 import path from "path";
+import { computePilotBalances } from "@/lib/pilot-balances";
 import { getDashboardData, onDashboardInvalidated, prewarmDashboardData } from "@/lib/dashboard-cache";
 
 export const revalidate = 0;
@@ -25,7 +26,7 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
 
 async function buildDashboardProps(page: number, pageSize: number) {
   const skip = (page - 1) * pageSize;
-  const [users, aircraft, allFlightsComplete, submissions, components, transactions, depositsFromDB, fuelLogs, overviewMetrics] = await Promise.all([
+  const [users, aircraft, allFlightsComplete, submissions, components, fuelTx, depositsFromDB, fuelLogs, overviewMetrics] = await Promise.all([
     prisma.user.findMany(),
     prisma.aircraft.findMany(),
     // All flights with complete data for client filtering in FlightsTable
@@ -70,7 +71,8 @@ async function buildDashboardProps(page: number, pageSize: number) {
       take: 200
     }),
     prisma.component.findMany(),
-    prisma.transaction.findMany({ orderBy: { createdAt: "desc" }, take: 500 }),
+    // Every FUEL credit, without `take`: a limit drops old credits from the balances
+    prisma.transaction.findMany({ where: { tipo: 'FUEL' }, select: { monto: true, createdAt: true, userId: true } }),
     prisma.deposit.findMany({
       include: { User: { select: { codigo: true } } },
       orderBy: { fecha: "desc" }
@@ -101,9 +103,6 @@ async function buildDashboardProps(page: number, pageSize: number) {
         totalRevenue,
         fuelSinceSep2020,
         activePilots,
-        depositsFromDB,
-        paymentsFromCSV,
-        fuelChargesNonStratus,
         thisMonth,
         // Fetch flights needed to compute hours with fallback
         flightsForHoursAllTime,
@@ -174,43 +173,6 @@ async function buildDashboardProps(page: number, pageSize: number) {
           where: { fecha: { gte: sixMonthsAgo } },
           select: { pilotoId: true },
           distinct: ['pilotoId']
-        }),
-        // Total deposits from DB
-        prisma.deposit.aggregate({ _sum: { monto: true } }),
-        // Total payments from CSV (Pago pilotos.csv)
-        (async () => {
-          let csvPayments = 0;
-          try {
-            const paymentsPath = path.join(process.cwd(), 'Pago pilotos', 'Pago pilotos.csv');
-            if (fs.existsSync(paymentsPath)) {
-              const raw = fs.readFileSync(paymentsPath, 'utf-8');
-              const lines = raw.split('\n').filter(l => l.trim());
-
-              const parseCurrency = (value?: string) => {
-                if (!value) return 0;
-                const cleaned = value.replace(/[^0-9,-]/g, '').replace(/\./g, '').replace(',', '.');
-                if (!cleaned) return 0;
-                const num = Number(cleaned);
-                return Number.isFinite(num) ? num : 0;
-              };
-
-              // Skip header, sum column 3 (ingreso)
-              lines.slice(1).forEach(line => {
-                const cols = line.split(';');
-                const amount = parseCurrency(cols[2]);
-                csvPayments += amount;
-              });
-            }
-          } catch { }
-          return csvPayments;
-        })(),
-        // Fuel charges from DB transactions (tipo FUEL, excluding Stratus user ID 95)
-        prisma.transaction.aggregate({
-          where: {
-            tipo: 'FUEL',
-            userId: { not: 95 }
-          },
-          _sum: { monto: true }
         }),
         // This month flights
         prisma.flight.findMany({
@@ -435,17 +397,6 @@ async function buildDashboardProps(page: number, pageSize: number) {
       const avgHoursTrend = avgMonthlyHobbsPrevYear > 0 ? ((avgMonthlyHobbsThisYear - avgMonthlyHobbsPrevYear) / avgMonthlyHobbsPrevYear) * 100 : 0;
       const flightsTrend = avgMonthlyFlightsPrevYear > 0 ? ((avgMonthlyFlightsThisYear - avgMonthlyFlightsPrevYear) / avgMonthlyFlightsPrevYear) * 100 : 0;
 
-      // Calculate total payments (CSV + DB deposits)
-      const totalPayments = paymentsFromCSV + Number(depositsFromDB._sum.monto || 0);
-
-      // Fuel charges (non-Stratus users)
-      const fuelCharges = Number(fuelChargesNonStratus._sum.monto || 0);
-
-      // Fixed adjustment for pending balance (historical correction)
-      // Calibrated 24-oct-2026 so the global balance equals -$1.342.266
-      // (crédito combinado de Rodrigo y Daniel a esa fecha)
-      const FIXED_ADJUSTMENT = 21277797.644;
-
       return {
         totalHours: totalHoursAllTime,
         totalFlights: totalFlights,
@@ -455,7 +406,6 @@ async function buildDashboardProps(page: number, pageSize: number) {
         fuelRateLph: litersPerHour,
         fuelRateGph: gallonsPerHour,
         activePilots: activePilots.length,
-        pendingBalance: Number(totalRevenue._sum.costo || 0) - totalPayments - fuelCharges - FIXED_ADJUSTMENT,
         thisMonthFlights: thisMonth.length,
         thisMonthHours: thisMonth.reduce((sum, f) => sum + (Number(f.diff_hobbs) || 0), 0),
         nextInspections: {
@@ -508,6 +458,8 @@ async function buildDashboardProps(page: number, pageSize: number) {
   const allFlightsLight = allFlightsComplete;
   const totalFlights = allFlightsComplete.length;
 
+  // Same balances as the daily summary email (lib/pilot-balances.ts)
+  const pilotBalances = computePilotBalances({ users, deposits: depositsFromDB, fuelTx, flights: allFlightsComplete });
 
   // Read allowed pilot codes from official CSV (Base de dato pilotos)
   let allowedPilotCodes: string[] = [];
@@ -939,41 +891,7 @@ async function buildDashboardProps(page: number, pageSize: number) {
     replacementParts,
     complianceDirectives,
     aircraftYearlyStats,
-    transactions: transactions.map(t => ({ ...t, monto: Number(t.monto) })),
-    fuelByCode: (() => {
-      const map: Record<string, number> = {};
-      // 1. Read CSV historical fuel
-      try {
-        const fuelPath = path.join(process.cwd(), 'Combustible', 'Planilla control combustible.csv');
-        if (fs.existsSync(fuelPath)) {
-          const content = fs.readFileSync(fuelPath, 'utf-8');
-          const lines = content.split('\n').filter(l => l.trim());
-          const header = lines[0].split(';');
-          const COL_CUENTA = 1; // Code
-          const COL_MONTO = 3; // Monto (column 3)
-          for (let i = 1; i < lines.length; i++) {
-            const parts = lines[i].split(';');
-            const code = (parts[COL_CUENTA] || '').trim().toUpperCase();
-            const montoStr = (parts[COL_MONTO] || '').trim();
-            if (!code) continue;
-            const cleaned = montoStr.replace(/\$/g, '').replace(/\./g, '').replace(',', '.');
-            const val = parseFloat(cleaned);
-            if (!isNaN(val)) map[code] = (map[code] || 0) + val;
-          }
-        }
-      } catch { }
-      // 2. Add DB Transaction tipo FUEL, mapped by user codigo
-      transactions.forEach(t => {
-        if (t.tipo === 'FUEL' && t.userId) {
-          const user = users.find(u => u.id === t.userId);
-          const code = user?.codigo?.toUpperCase();
-          if (code) {
-            map[code] = (map[code] || 0) + Number(t.monto);
-          }
-        }
-      });
-      return map;
-    })(),
+    fuelByCode: pilotBalances.fuel,
     // Detailed fuel records by code for PDF
     fuelDetailsByCode: (() => {
       const map: Record<string, { fecha: string; litros: number; monto: number }[]> = {};
@@ -1047,37 +965,7 @@ async function buildDashboardProps(page: number, pageSize: number) {
       return map;
     })(),
     csvPilotStats,
-    depositsByCode: (() => {
-      const map: Record<string, number> = {};
-      // 1. Read from CSV
-      try {
-        const depositsPath = path.join(process.cwd(), 'Pago pilotos', 'Pago pilotos.csv');
-        if (fs.existsSync(depositsPath)) {
-          const content = fs.readFileSync(depositsPath, 'utf-8');
-          const lines = content.split('\n').filter(l => l.trim());
-          const COL_INGRESO = 2;
-          const COL_CLIENTE = 3;
-          for (let i = 1; i < lines.length; i++) {
-            const parts = lines[i].split(';');
-            const code = (parts[COL_CLIENTE] || '').trim().toUpperCase();
-            const montoStr = (parts[COL_INGRESO] || '').trim();
-            if (!code) continue;
-            const cleaned = montoStr.replace(/\$/g, '').replace(/\./g, '').replace(',', '.');
-            const val = parseFloat(cleaned);
-            if (!isNaN(val)) map[code] = (map[code] || 0) + val;
-          }
-        }
-      } catch { }
-      // 2. Add from database
-      depositsFromDB.forEach(dep => {
-        const code = dep.User?.codigo?.toUpperCase();
-        if (code && dep.monto) {
-          const monto = typeof dep.monto === 'number' ? dep.monto : parseFloat(dep.monto.toString());
-          map[code] = (map[code] || 0) + monto;
-        }
-      });
-      return map;
-    })(),
+    depositsByCode: pilotBalances.deposits,
     // Detailed deposit records by code for PDF
     depositsDetailsByCode: (() => {
       const map: Record<string, { id?: number; fecha: string; descripcion: string; monto: number; source: 'CSV' | 'DB' }[]> = {};
@@ -1288,5 +1176,5 @@ async function buildDashboardProps(page: number, pageSize: number) {
     })()
   };
 
-  return { initialData: data, overviewMetrics, pagination: { page, pageSize, total: totalFlights }, allowedPilotCodes, registeredPilotCodes, csvPilotNames };
+  return { initialData: data, overviewMetrics: { ...overviewMetrics, pendingBalance: pilotBalances.netPending }, pagination: { page, pageSize, total: totalFlights }, allowedPilotCodes, registeredPilotCodes, csvPilotNames };
 }
