@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 
+// Sin esto, Next.js prerenderiza este GET durante el build (cuando la DB interna
+// de Railway no es alcanzable) y sirve esa respuesta congelada hasta el próximo deploy.
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   let dbConnected = false;
   let userCount = 0;
