@@ -4,5 +4,7 @@ export async function register() {
   if (process.env.NEXT_RUNTIME === 'nodejs' && process.env.RAILWAY_ENVIRONMENT_NAME === 'production') {
     const { startHangarCamScheduler } = await import('./lib/hangar-cam');
     startHangarCamScheduler();
+    const { startUFScheduler } = await import('./lib/uf-service');
+    startUFScheduler();
   }
 }

@@ -373,7 +373,7 @@ export default function ValidacionClient({
                         <div className="mb-4 pb-3 border-b border-slate-200 dark:border-edge">
                           <div className="flex items-center gap-2 bg-red-100 dark:bg-red-500/15 text-red-800 dark:text-red-300 px-3 py-2 rounded-lg text-sm font-medium">
                             <Icon name="chart" className="w-4 h-4" />
-                            No se pudo obtener la UF del {flight.ufFecha.split('-').reverse().join('-')} (mindicador.cl no respondió). Recarga la página; no se usa la UF de otro día. Para aprobar sin recargar, ingresa la tarifa a mano.
+                            No se pudo obtener la UF del {flight.ufFecha.split('-').reverse().join('-')} (no respondieron el SII, mindicador.cl ni findic.cl). Recarga la página; no se usa la UF de otro día. Para aprobar sin recargar, ingresa la tarifa a mano.
                           </div>
                         </div>
                         ) : (
