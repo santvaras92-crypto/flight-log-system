@@ -113,7 +113,6 @@ type InitialData = {
   components: any[];
   replacementParts?: any[];
   complianceDirectives?: any[];
-  transactions: any[];
   fuelLogs?: any[];
   fuelByCode?: Record<string, number>;
   fuelDetailsByCode?: Record<string, { fecha: string; litros: number; monto: number }[]>;
@@ -881,8 +880,8 @@ export default function DashboardClient({ initialData, overviewMetrics, paginati
         </div>
         <h3 className="text-slate-500 dark:text-muted-foreground text-[10px] sm:text-xs font-semibold uppercase tracking-wide mb-1 sm:mb-2">Balance</h3>
         <div className="text-lg sm:text-3xl font-bold text-slate-900 dark:text-foreground mb-0.5 sm:mb-1">${formatCurrency(overviewMetrics.pendingBalance)}</div>
-        <p className="text-xs sm:text-sm text-slate-600 dark:text-foreground-soft font-medium">Unpaid</p>
-        <p className="text-[9px] sm:text-xs text-slate-500 dark:text-muted-foreground mt-2 sm:mt-3 hidden sm:block">Auto-calculated</p>
+        <p className="text-xs sm:text-sm text-slate-600 dark:text-foreground-soft font-medium">{overviewMetrics.pendingBalance < 0 ? 'Pilot credit' : 'Unpaid'}</p>
+        <p className="text-[9px] sm:text-xs text-slate-500 dark:text-muted-foreground mt-2 sm:mt-3 hidden sm:block">Pilot debts minus credits</p>
       </div>
     ),
     thisMonth: (
@@ -1371,7 +1370,7 @@ export default function DashboardClient({ initialData, overviewMetrics, paginati
               Deposits
             </button>
           </div>
-          {pilotSubTab === "accounts" && <PilotsTable users={initialData.users} flights={initialData.allFlights || initialData.flights} transactions={initialData.transactions} fuelByCode={initialData.fuelByCode} depositsByCode={initialData.depositsByCode} csvPilotStats={initialData.csvPilotStats} allowedPilotCodes={allowedPilotCodes} registeredPilotCodes={registeredPilotCodes} csvPilotNames={csvPilotNames} />}
+          {pilotSubTab === "accounts" && <PilotsTable users={initialData.users} flights={initialData.allFlights || initialData.flights} fuelByCode={initialData.fuelByCode} depositsByCode={initialData.depositsByCode} csvPilotStats={initialData.csvPilotStats} allowedPilotCodes={allowedPilotCodes} registeredPilotCodes={registeredPilotCodes} csvPilotNames={csvPilotNames} />}
           {pilotSubTab === "directory" && <PilotDirectory directory={initialData.pilotDirectory} />}
           {pilotSubTab === "deposits" && <DepositsTable depositsDetailsByCode={initialData.depositsDetailsByCode} csvPilotNames={csvPilotNames} />}
         </>
@@ -2891,7 +2890,7 @@ function FlightsTable({ flights, allFlightsComplete, users, editMode = false, cl
     </div>
   );
 }
-function PilotsTable({ users, flights, transactions, fuelByCode, depositsByCode, csvPilotStats, allowedPilotCodes, registeredPilotCodes, csvPilotNames }: { users: any[]; flights: any[]; transactions: any[]; fuelByCode?: Record<string, number>; depositsByCode?: Record<string, number>; csvPilotStats?: Record<string, { flights: number; hours: number; spent: number }>; allowedPilotCodes?: string[]; registeredPilotCodes?: string[]; csvPilotNames?: Record<string, string> }) {
+function PilotsTable({ users, flights, fuelByCode, depositsByCode, csvPilotStats, allowedPilotCodes, registeredPilotCodes, csvPilotNames }: { users: any[]; flights: any[]; fuelByCode?: Record<string, number>; depositsByCode?: Record<string, number>; csvPilotStats?: Record<string, { flights: number; hours: number; spent: number }>; allowedPilotCodes?: string[]; registeredPilotCodes?: string[]; csvPilotNames?: Record<string, string> }) {
   const allowed = useMemo(() => {
     const base = new Set((allowedPilotCodes || []).map(c => String(c).toUpperCase()));
     (registeredPilotCodes || []).forEach(c => base.add(String(c).toUpperCase()));
@@ -2935,8 +2934,9 @@ function PilotsTable({ users, flights, transactions, fuelByCode, depositsByCode,
       const hours = fs.reduce((a, b) => a + Number(b.diff_hobbs || 0), 0);
       const totalSpent = Math.round(fs.reduce((a, b) => a + Number(b.costo || 0), 0));
       const rateHr = hours > 0 ? totalSpent / hours : 0;
-      const deposits = depositsByCode?.[code] ?? (u ? transactions.filter(t => t.userId === u.id && t.tipo === 'ABONO').reduce((a, b) => a + Number(b.monto), 0) : 0);
-      const fuelCredit = (fuelByCode?.[code] || 0);
+      // No fallback to ABONO transactions: they can belong to a deposit later moved to another pilot
+      const deposits = Math.round(depositsByCode?.[code] || 0);
+      const fuelCredit = Math.round(fuelByCode?.[code] || 0);
       const displayName = csvPilotNames?.[code] || u?.nombre || code;
       result.push({
         id: u?.id ?? null,
@@ -2954,7 +2954,7 @@ function PilotsTable({ users, flights, transactions, fuelByCode, depositsByCode,
     });
 
     return result.sort((a, b) => (a.codigo || '').localeCompare(b.codigo || ''));
-  }, [users, flights, transactions, fuelByCode, depositsByCode, csvPilotStats, allowedPilotCodes, registeredPilotCodes, csvPilotNames]); // Sort by codigo
+  }, [users, flights, fuelByCode, depositsByCode, csvPilotStats, allowedPilotCodes, registeredPilotCodes, csvPilotNames]); // Sort by codigo
   return (
     <div className="bg-white dark:bg-card border border-slate-200 dark:border-edge rounded-xl shadow-sm overflow-hidden">
       <div className="px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-edge">
