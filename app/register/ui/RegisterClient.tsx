@@ -54,12 +54,15 @@ export default function RegisterClient({
   pilots,
   lastCounters = { hobbs: null, tach: null },
   lastComponents = { airframe: null, engine: null, propeller: null },
-  lastAerodromoDestino = 'SCCV'
+  lastAerodromoDestino = 'SCCV',
+  initialCounters = { hobbs: null, tach: null }
 }: {
   pilots: PilotOpt[];
   lastCounters?: LastCounters;
   lastComponents?: LastComponents;
   lastAerodromoDestino?: string;
+  /** Contadores finales que ya vienen escritos desde el dashboard. */
+  initialCounters?: LastCounters;
 }) {
   const [pilotNameLoaded, setPilotNameLoaded] = useState(false);
   const [pilotValue, setPilotValue] = useState<string>('');
@@ -129,9 +132,12 @@ export default function RegisterClient({
 
   // Flight form fields
   const [fecha, setFecha] = useState<string>(todayLocalString());
-  const [hobbsFin, setHobbsFin] = useState<string>('');
-  const [tachFin, setTachFin] = useState<string>('');
-  const [hobbsStuck, setHobbsStuck] = useState<boolean>(false);
+  const [hobbsFin, setHobbsFin] = useState<string>(initialCounters.hobbs?.toFixed(1) ?? '');
+  const [tachFin, setTachFin] = useState<string>(initialCounters.tach?.toFixed(1) ?? '');
+  // Si desde el dashboard llega un Hobbs que no avanzó, la falla parte marcada
+  const [hobbsStuck, setHobbsStuck] = useState<boolean>(
+    initialCounters.hobbs !== null && initialCounters.hobbs === lastCounters.hobbs
+  );
   const [hobbsTiempoVuelo, setHobbsTiempoVuelo] = useState<string>('');
   const [copiloto, setCopiloto] = useState<string>('');
   const [detalle, setDetalle] = useState<string>('');
@@ -353,6 +359,12 @@ export default function RegisterClient({
         return;
       }
 
+      // Sin avance de Hobbs no hay tiempo de vuelo que cobrar ni que confirmar
+      if (deltaHobbs === null) {
+        setFormError('El HOBBS no avanzó. Si falló, marca "HOBBS con falla" e ingresa el tiempo de vuelo.');
+        return;
+      }
+
       // Show confirmation modal for flights
       setPendingFormData(formData);
       setShowConfirmModal(true);
@@ -417,6 +429,8 @@ export default function RegisterClient({
         // Store flight data for success modal and PDF generation
         if (result.data) {
           setFlightData(result.data);
+          // Al recargar no deben volver los contadores del vuelo ya enviado
+          window.history.replaceState(null, '', '/register');
           setShowSuccessModal(true);
         }
       } else if (mode === 'fuel') {
@@ -710,6 +724,7 @@ export default function RegisterClient({
                         <input
                           type="number"
                           step="0.1"
+                          inputMode="decimal"
                           value={hobbsFin}
                           onChange={(e) => setHobbsFin(e.target.value)}
                           min={currentCounters.hobbs !== null ? currentCounters.hobbs : 0}
@@ -719,7 +734,7 @@ export default function RegisterClient({
                               : currentCounters.hobbs !== null ? `≥ ${currentCounters.hobbs.toFixed(1)}` : "Ej: 2058.5"
                           }
                           required={!hobbsStuck}
-                          className="flex-1 rounded-xl border px-3 py-3 bg-white dark:bg-card font-mono font-bold text-lg"
+                          className="flex-1 min-w-0 rounded-xl border px-3 py-3 bg-white dark:bg-card font-mono font-bold text-lg"
                         />
                         <button
                           type="button"
@@ -771,6 +786,7 @@ export default function RegisterClient({
                           <input
                             type="number"
                             step="0.1"
+                            inputMode="decimal"
                             min="0.1"
                             value={hobbsTiempoVuelo}
                             onChange={(e) => {
@@ -793,6 +809,7 @@ export default function RegisterClient({
                       <input
                         type="number"
                         step="0.1"
+                        inputMode="decimal"
                         value={tachFin}
                         onChange={(e) => setTachFin(e.target.value)}
                         min={currentCounters.tach !== null ? currentCounters.tach + 0.1 : 0}
@@ -1327,6 +1344,7 @@ export default function RegisterClient({
                     setPilotValue('');
                     setFecha(todayLocalString());
                     setHobbsFin('');
+                    setHobbsStuck(false);
                     setTachFin('');
                     setCopiloto('');
                     setDetalle('');

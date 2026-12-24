@@ -2,10 +2,15 @@ import { prisma } from '@/lib/prisma';
 import RegisterClient from './ui/RegisterClient';
 import fs from 'fs';
 import path from 'path';
+import { parseCounter } from '@/lib/counter-input';
 
 export const dynamic = 'force-dynamic';
 
-export default async function RegistroPage() {
+export default async function RegistroPage({
+  searchParams,
+}: {
+  searchParams?: { tach?: string | string[]; hobbs?: string | string[] };
+}) {
   const [users, lastFlight] = await Promise.all([
     // Solo los campos que se usan (antes traía todas las columnas de todos los usuarios)
     prisma.user.findMany({ select: { id: true, rol: true, codigo: true, email: true, nombre: true } }),
@@ -84,5 +89,11 @@ export default async function RegistroPage() {
   // El aeródromo de salida por defecto es el destino del último vuelo (o SCCV)
   const lastAerodromoDestino = lastFlight?.aerodromoDestino || 'SCCV';
 
-  return <RegisterClient pilots={allPilots} lastCounters={lastCounters} lastComponents={lastComponents} lastAerodromoDestino={lastAerodromoDestino} />;
+  // Contadores finales escritos en la tarjeta "Anotar vuelo" del dashboard
+  const initialCounters = {
+    tach: parseCounter(String(searchParams?.tach ?? '')),
+    hobbs: parseCounter(String(searchParams?.hobbs ?? '')),
+  };
+
+  return <RegisterClient initialCounters={initialCounters} pilots={allPilots} lastCounters={lastCounters} lastComponents={lastComponents} lastAerodromoDestino={lastAerodromoDestino} />;
 }

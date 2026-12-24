@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { formatFecha, parseLocalDate, getDateYear } from "../../../../lib/date-utils";
 import { Icon } from "../../../components/Icon";
 import HangarCam from "../../../components/HangarCam";
+import QuickFlight from "../../../components/QuickFlight";
 
 const PilotEngineDetail = dynamic(() => import("./PilotEngineDetail"), {
   ssr: false,
@@ -732,6 +733,8 @@ export default function PilotDashboardClient({ data, viewingAsAdmin = false }: {
           </a>
         </div>
       )}
+
+      {!viewingAsAdmin && <QuickFlight />}
 
       <HangarCam />
 
